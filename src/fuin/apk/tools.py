@@ -48,6 +48,7 @@ def run_tool(
     cwd: str | Path | None = None,
     what: str | None = None,
     check: bool = True,
+    extra_env: dict[str, str] | None = None,
     timeout: float | None = DEFAULT_TOOL_TIMEOUT,
 ) -> subprocess.CompletedProcess[str]:
     """Run an external tool, capturing its output.
@@ -62,7 +63,13 @@ def run_tool(
     name = what or Path(argv[0]).name
     try:
         result = subprocess.run(
-            argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
+            argv,
+            cwd=cwd,
+            env={**os.environ, **extra_env} if extra_env else None,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"{name} timed out after {timeout:.0f}s") from exc

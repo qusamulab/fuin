@@ -36,13 +36,17 @@ class ServerSettings:
 
 def get_server_settings() -> ServerSettings:
     """Build a :class:`ServerSettings` from the current environment."""
+    cleanup_days = env_int("FUIN_CLEANUP_DAYS", 30)
+    if cleanup_days < 0:
+        raise RuntimeError("FUIN_CLEANUP_DAYS must be non-negative")
+
     return ServerSettings(
         admin_api_key=os.environ.get("FUIN_API_KEY", ""),
         packed_apk_dir=os.environ.get("FUIN_PACKED_DIR", "./data/packed_apks"),
         database_url=os.environ.get("FUIN_DATABASE_URL", "sqlite:///./data/fuin.db"),
         max_upload_bytes=env_int("FUIN_MAX_UPLOAD_MB", 500) * 1024 * 1024,
         max_mapping_bytes=env_int("FUIN_MAX_MAPPING_MB", 50) * 1024 * 1024,
-        cleanup_older_than_days=env_int("FUIN_CLEANUP_DAYS", 30),
+        cleanup_older_than_days=cleanup_days,
         webhook_url=os.environ.get("FUIN_WEBHOOK_URL", ""),
     )
 

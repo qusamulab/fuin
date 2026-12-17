@@ -67,53 +67,41 @@ runs:
 
     - name: Install fuin
       shell: bash
+      env:
+        PYTHON_VERSION: ${{ inputs.python-version }}
       run: |
-        # --no-dev: the action only needs the packer, not the test toolchain.
-        # No --extra server: packing does not use the web service.
-        uv sync --frozen --no-dev --python "${{ inputs.python-version }}" --project "${{ github.action_path }}"
-
-    - name: Decode keystore
-      if: inputs.keystore-base64 != ''
-      shell: bash
-      run: |
-        echo "${{ inputs.keystore-base64 }}" | base64 -d > /tmp/fuin_release.keystore
+        uv sync --frozen --no-dev --python "$PYTHON_VERSION" --project "$GITHUB_ACTION_PATH"
 
     - name: Run fuin-pack
       shell: bash
       env:
-        FUIN_KEYSTORE_PATH: ${{ inputs.keystore-base64 != '' && '/tmp/fuin_release.keystore' || '' }}
+        PYTHON_VERSION: ${{ inputs.python-version }}
+        INPUT_APK: ${{ inputs.input-apk }}
+        OUTPUT_APK: ${{ inputs.output-apk }}
+        KEYSTORE_BASE64: ${{ inputs.keystore-base64 }}
         FUIN_KEYSTORE_ALIAS: ${{ inputs.keystore-alias }}
         FUIN_KEYSTORE_STORE_PASS: ${{ inputs.keystore-password }}
         FUIN_KEYSTORE_KEY_PASS: ${{ inputs.key-password }}
+        ROOT_DETECTION: ${{ inputs.root-detection }}
+        EMULATOR_DETECTION: ${{ inputs.emulator-detection }}
+        ENCRYPT_STRINGS: ${{ inputs.encrypt-strings }}
+        NO_NATIVE_ENCRYPT: ${{ inputs.no-native-encrypt }}
+        NO_RESOURCE_ENCRYPT: ${{ inputs.no-resource-encrypt }}
       run: |
-        # Deliberately no `cd` into the action path: input-apk/output-apk are
-        # relative to the caller's workspace, so we stay there and point uv at
-        # the action's project instead.
-        ARGS="pack ${{ inputs.input-apk }} ${{ inputs.output-apk }}"
-
-        if [ "${{ inputs.root-detection }}" = "true" ]; then
-          ARGS="$ARGS --root-detection"
+        export FUIN_KEYSTORE_PATH=""
+        if [[ -n "$KEYSTORE_BASE64" ]]; then
+          FUIN_KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/fuin-keystore.XXXXXXXX")
+          trap 'rm -f -- "$FUIN_KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$FUIN_KEYSTORE_PATH"
         fi
+        unset KEYSTORE_BASE64
 
-        if [ "${{ inputs.emulator-detection }}" = "true" ]; then
-          ARGS="$ARGS --emulator-detection"
-        fi
-
-        if [ "${{ inputs.encrypt-strings }}" = "true" ]; then
-          ARGS="$ARGS --encrypt-strings"
-        fi
-
-        if [ "${{ inputs.no-native-encrypt }}" = "true" ]; then
-          ARGS="$ARGS --no-native-encrypt"
-        fi
-
-        if [ "${{ inputs.no-resource-encrypt }}" = "true" ]; then
-          ARGS="$ARGS --no-resource-encrypt"
-        fi
-
-        uv run --no-sync --python "${{ inputs.python-version }}" --project "${{ github.action_path }}" fuin-pack $ARGS --report
-
-    - name: Clean up keystore
-      if: always() && inputs.keystore-base64 != ''
-      shell: bash
-      run: rm -f /tmp/fuin_release.keystore
+        # Preserve workspace-relative filenames as single arguments.
+        args=(pack --report)
+        if [[ "$ROOT_DETECTION" == true ]]; then args+=(--root-detection); fi
+        if [[ "$EMULATOR_DETECTION" == true ]]; then args+=(--emulator-detection); fi
+        if [[ "$ENCRYPT_STRINGS" == true ]]; then args+=(--encrypt-strings); fi
+        if [[ "$NO_NATIVE_ENCRYPT" == true ]]; then args+=(--no-native-encrypt); fi
+        if [[ "$NO_RESOURCE_ENCRYPT" == true ]]; then args+=(--no-resource-encrypt); fi
+        uv run --no-sync --python "$PYTHON_VERSION" --project "$GITHUB_ACTION_PATH" \
+          fuin-pack "${args[@]}" -- "$INPUT_APK" "$OUTPUT_APK"
