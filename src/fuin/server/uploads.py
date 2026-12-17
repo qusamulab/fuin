@@ -1,16 +1,13 @@
-"""HTTP upload validation shared by the /analyze and /pack routes."""
+"""HTTP upload validation for APKs and mappings."""
 
-import logging
+import os
 
 from fastapi import HTTPException, UploadFile
 
 from fuin.apk.constants import ZIP_LOCAL_HEADER_MAGIC
 from fuin.server.config import get_server_settings
 
-log = logging.getLogger(__name__)
-
-# Read uploads a megabyte at a time so an oversized body is rejected while it
-# is still arriving, rather than after it is all resident.
+# The multipart parser has already spooled the file. Bound the in-memory copy.
 _CHUNK_SIZE = 1 << 20
 
 
@@ -51,3 +48,15 @@ async def read_apk_upload(file: UploadFile, *, max_bytes: int | None = None) -> 
     apk_bytes = b"".join(chunks)
     ensure_valid_apk(apk_bytes, filename=file.filename)
     return apk_bytes
+
+
+def validate_mapping_upload(file: UploadFile, limit: int) -> int:
+    """Measure the spooled upload without copying the mapping into memory."""
+    size = file.file.seek(0, os.SEEK_END)
+    file.file.seek(0)
+    if size > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Mapping file too large (max {limit // (1024 * 1024)} MB)",
+        )
+    return size

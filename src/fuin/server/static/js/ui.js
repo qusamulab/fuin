@@ -40,5 +40,5 @@ export function renderPermsHtml(perms) {
 
 export function renderSdkBadge(value, label) {
   return value != null
-    ? `<span class="sdk-badge">${escHtml(label)}: API ${value}</span>` : "";
+    ? `<span class="sdk-badge">${escHtml(label)}: API ${escHtml(value)}</span>` : "";
 }

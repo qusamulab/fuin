@@ -5,8 +5,8 @@ Interactive documentation is generated at `/docs` and `/redoc`.
 
 ## Authentication
 
-Every endpoint except `GET /` requires the API key from
-[`FUIN_API_KEY`](configuration.md):
+Set the `X-API-Key` header to the value of [`FUIN_API_KEY`](configuration.md)
+for all app, job, analysis and packing requests.
 
 ```
 X-API-Key: <key>
@@ -24,11 +24,12 @@ A missing or wrong key returns `401` with `{"detail": "Invalid API key"}`.
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/` | Web UI |
+| `GET` | `/health` | Public liveness check |
 | `POST` | `/analyze` | List encryptable files without packing |
 | `POST` | `/pack` | Start a pack job, returns `job_id` |
 | `GET` | `/jobs/{job_id}/stream` | SSE progress stream |
 | `GET` | `/jobs/{job_id}` | Poll job status |
-| `GET` | `/apps` | List packed apps |
+| `GET` | `/apps` | [Search and page through packed apps](../guide/rest-api.md#list-packed-apps) with `q`, `limit` and `offset` |
 | `GET` | `/apps/{app_id}/download` | Download the packed APK |
 | `POST` | `/apps/{app_id}/mapping/upload` | Upload a ProGuard `mapping.txt` |
 | `GET` | `/apps/{app_id}/mapping` | Download the ProGuard `mapping.txt` |
@@ -46,8 +47,9 @@ Usage examples live in the **[REST API guide](../guide/rest-api.md)**.
 | `400` | The upload is not an `.apk`, or does not start with a ZIP local-header magic |
 | `401` | Missing or incorrect API key |
 | `404` | Unknown `app_id` or `job_id`, or the file is gone from disk |
+| `409` | Another request changed the mapping or deleted the app during a write |
 | `413` | Upload exceeds `FUIN_MAX_UPLOAD_MB` / `FUIN_MAX_MAPPING_MB` |
-| `422` | Malformed request body (FastAPI validation) |
+| `422` | Invalid request body or query parameter |
 
 Errors use FastAPI's shape:
 
@@ -116,7 +118,8 @@ The `result` object of a completed job.
 
 ### `AppInfo`
 
-An element of `GET /apps`.
+Each element of the `GET /apps` array describes one build. The response header
+`X-Total-Count` gives the number of matches before applying `limit` and `offset`.
 
 | Field | Type | Description |
 |---|---|---|

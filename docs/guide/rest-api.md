@@ -1,6 +1,7 @@
 # REST API
 
-Packing over HTTP. Every endpoint except `GET /` requires the API key.
+Use your API key for the app, job, analysis and packing endpoints. The Web UI,
+static files, API documentation and `GET /health` are public.
 
 ```bash
 export FUIN_API_KEY=your-secret
@@ -119,6 +120,24 @@ curl -s http://localhost:8000/apps -H "X-API-Key: $FUIN_API_KEY"
 ]
 ```
 
+To find the second page of builds matching `com.example`, request ten results
+and skip the first ten. The `-i` flag shows the response headers.
+
+```bash
+curl -siG http://localhost:8000/apps \
+  -H "X-API-Key: $FUIN_API_KEY" \
+  --data-urlencode "q=com.example" --data "limit=10" --data "offset=10"
+```
+
+The response body is always an array, newest first. The `X-Total-Count` header
+gives the number of matches across all pages, even if this page is empty.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `q` | Case-insensitive substring of the package name, app ID or packed APK SHA-256. Up to 256 characters. `%` and `_` match literally. | All builds |
+| `limit` | Maximum number of results, from 1 to 100 | All matches |
+| `offset` | Number of matching rows to skip, from 0 to 2,147,483,647 | 0 |
+
 ## ProGuard mapping
 
 Keep the `mapping.txt` for a packed build alongside it, so crash reports stay
@@ -133,13 +152,18 @@ curl -X POST "http://localhost:8000/apps/$APP_ID/mapping/upload" \
 curl -OJ "http://localhost:8000/apps/$APP_ID/mapping" -H "X-API-Key: $FUIN_API_KEY"
 ```
 
+Uploading a new mapping replaces the previous one after the database write succeeds.
+If another request changes the mapping or deletes the app during an upload or
+deletion, the server returns `409`. Refresh the list before retrying.
+
 ## Delete
 
 ```bash
 curl -X DELETE "http://localhost:8000/apps/$APP_ID" -H "X-API-Key: $FUIN_API_KEY"
 ```
 
-Removes the database row, the packed APK and the mapping file.
+Removes the app and its mapping. If other apps reference the same packed APK,
+the server keeps that file until the last reference is removed.
 
 ---
 

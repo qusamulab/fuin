@@ -79,11 +79,12 @@ def sign_apk(
                 "--ks-key-alias",
                 key_alias,
                 "--ks-pass",
-                f"pass:{store_pass}",
+                "env:FUIN_KEYSTORE_STORE_PASS",
                 "--key-pass",
-                f"pass:{key_pass}",
+                "env:FUIN_KEYSTORE_KEY_PASS",
                 apk_path,
             ],
+            extra_env={"FUIN_KEYSTORE_STORE_PASS": store_pass, "FUIN_KEYSTORE_KEY_PASS": key_pass},
             check=False,
         )
         if result.returncode == 0:

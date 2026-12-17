@@ -1,149 +1,139 @@
 import { apiFetch, downloadFile, getKey } from "./api.js";
-import { escHtml, renderPermsHtml, renderSdkBadge } from "./ui.js";
+import { renderAppCard } from "./app-card.js";
+
+const PAGE_SIZE = 10;
+const list = document.getElementById("apps-list");
+const search = document.getElementById("apps-search");
+const count = document.getElementById("apps-count");
+const pages = document.getElementById("apps-pages");
+const prev = document.getElementById("apps-prev");
+const next = document.getElementById("apps-next");
+
+let offset = 0;
+let pending;
+let searchTimer;
 
 export function initApps() {
-  document.getElementById("refresh-apps-btn").addEventListener("click", loadApps);
-  const actions = {
-    details: toggleDetails,
-    download: downloadApp,
-    delete: deleteApp,
-    "mapping-download": downloadMapping,
-    "mapping-upload": uploadMapping,
-  };
-  document.getElementById("apps-list").addEventListener("click", event => {
-    const button = event.target.closest("button[data-action]");
-    if (button) actions[button.dataset.action]?.(button.dataset.appId, button.dataset.package);
+  document.getElementById("refresh-apps-btn").addEventListener("click", () => loadApps(offset));
+  prev.addEventListener("click", () => loadApps(offset - PAGE_SIZE));
+  next.addEventListener("click", () => loadApps(offset + PAGE_SIZE));
+  search.addEventListener("input", () => {
+    pending?.abort();
+    clearTimeout(searchTimer);
+    offset = 0;
+    prev.disabled = next.disabled = true;
+    searchTimer = setTimeout(loadApps, 250);
   });
+  list.addEventListener("click", handleAction);
   loadApps();
 }
 
-export async function loadApps() {
-  const key = getKey();
-  if (!key) return;
-  try {
-    const res = await apiFetch("/apps");
-    if (!res.ok) return;
-    const apps = await res.json();
-    renderApps(apps);
-  } catch {}
+function showMessage(message) {
+  list.removeAttribute("aria-busy");
+  count.textContent = "";
+  pages.hidden = true;
+  const state = document.createElement("div");
+  state.className = "empty-state";
+  state.setAttribute("role", "status");
+  state.textContent = message;
+  list.replaceChildren(state);
 }
 
-function renderApps(apps) {
-  const list = document.getElementById("apps-list");
-  if (!apps.length) {
-    list.innerHTML = '<div class="empty-state">No packed apps yet.</div>';
+export async function loadApps(start = 0) {
+  clearTimeout(searchTimer);
+  pending?.abort();
+  if (!getKey()) {
+    showMessage("Save your API key to view packed apps.");
     return;
   }
-  list.innerHTML = apps.map(a => {
-    const analysis = a.analysis || {};
-    const sdkText = [
-      analysis.min_sdk != null ? `min API ${analysis.min_sdk}` : null,
-      analysis.target_sdk != null ? `target API ${analysis.target_sdk}` : null,
-    ].filter(Boolean).join(" · ");
-    const dexText = analysis.dex_count > 1 ? `${analysis.dex_count} DEX` : "";
-    const date = a.created_at ? new Date(a.created_at).toLocaleDateString() : "";
-    const mappingBtn = a.has_mapping
-      ? `<button class="btn-sm mapping" data-action="mapping-download" data-app-id="${a.app_id}" data-package="${escHtml(a.package_name)}">📄 mapping</button>`
-      : ``;
 
-    return `
-    <div class="app-card" id="app-${a.app_id}">
-      <div class="app-card-header">
-        <div class="app-card-info">
-          <div class="app-card-pkg">${escHtml(a.package_name)}</div>
-          <div class="app-card-meta">
-            ${sdkText ? `<span>${escHtml(sdkText)}</span>` : ""}
-            ${dexText ? `<span>${escHtml(dexText)}</span>` : ""}
-            ${date ? `<span>${escHtml(date)}</span>` : ""}
-            <span class="app-card-sig">${escHtml(a.apk_signature.substring(0,16))}…</span>
-          </div>
-        </div>
-        <div class="app-card-actions">
-          <button class="btn-sm" data-action="details" data-app-id="${a.app_id}">details</button>
-          <button class="btn-sm" data-action="download" data-app-id="${a.app_id}" data-package="${escHtml(a.package_name)}">⬇ Download</button>
-          <button class="btn-sm danger" data-action="delete" data-app-id="${a.app_id}">Delete</button>
-        </div>
-      </div>
-      <div class="app-card-details" id="details-${a.app_id}">
-        ${renderAppDetails(a)}
-        <div style="margin-top:10px">
-          <div style="font-size:11px;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px">ProGuard Mapping</div>
-          ${mappingBtn}
-          <div class="mapping-upload">
-            <input type="file" id="mapping-file-${a.app_id}" accept=".txt,.map" />
-            <button class="btn-sm" data-action="mapping-upload" data-app-id="${a.app_id}">Upload mapping.txt</button>
-          </div>
-          <div class="mapping-status" id="mapping-status-${a.app_id}">Uploaded successfully</div>
-        </div>
-      </div>
-    </div>`;
-  }).join("");
-}
-
-function renderAppDetails(a) {
-  const analysis = a.analysis || {};
-  const permsHtml = renderPermsHtml(analysis.permissions || []);
-  return `
-    <div class="info-grid" style="margin-bottom:10px">
-      <div class="info-cell"><div class="ic-label">Version</div><div class="ic-val">${escHtml(analysis.version_name||'—')}</div></div>
-      <div class="info-cell">
-        <div class="ic-label">SDK</div>
-        <div class="ic-val" style="display:flex;gap:6px;flex-wrap:wrap">
-          ${renderSdkBadge(analysis.min_sdk,'min')||'<span style="color:var(--muted)">—</span>'}
-          ${renderSdkBadge(analysis.target_sdk,'target')}
-        </div>
-      </div>
-      <div class="info-cell">
-        <div class="ic-label">Components</div>
-        <div class="ic-val" style="color:var(--muted);font-size:12px">
-          ${analysis.activities||0}A · ${analysis.services||0}S · ${analysis.receivers||0}R · ${analysis.providers||0}P
-        </div>
-      </div>
-      <div class="info-cell">
-        <div class="ic-label">DEX</div>
-        <div class="ic-val">${escHtml((analysis.dex_files||['classes.dex']).join(', '))}</div>
-      </div>
-    </div>
-    ${permsHtml}`;
-}
-
-function toggleDetails(appId) {
-  document.getElementById(`details-${appId}`)?.classList.toggle("open");
-}
-
-// ── Mapping upload ─────────────────────────────────────────────────────────
-async function uploadMapping(appId) {
-  const input = document.getElementById(`mapping-file-${appId}`);
-  if (!input.files[0]) { alert("Select a mapping.txt first."); return; }
-  const fd = new FormData();
-  fd.append("file", input.files[0]);
+  pending = new AbortController();
+  const { signal } = pending;
+  const q = search.value.trim();
+  const params = new URLSearchParams({ q, limit: PAGE_SIZE, offset: start });
+  prev.disabled = next.disabled = true;
+  list.setAttribute("aria-busy", "true");
+  count.textContent = "Loading…";
   try {
-    const res = await apiFetch(`/apps/${appId}/mapping/upload`, {
-      method: "POST",
-      body: fd,
-    });
-    if (!res.ok) { alert("Upload failed: " + (await res.json()).detail); return; }
-    const status = document.getElementById(`mapping-status-${appId}`);
-    if (status) { status.style.display = "block"; setTimeout(() => { status.style.display = "none"; }, 3000); }
-  } catch (err) { alert("Error: " + err.message); }
+    const res = await apiFetch(`/apps?${params}`, { signal });
+    if (res.status === 401) throw new Error("Invalid API key. Check the key and save it again.");
+    if (!res.ok) throw new Error(`Unable to load apps (HTTP ${res.status}).`);
+    const apps = await res.json();
+    if (signal.aborted) return;
+    const total = Number(res.headers.get("X-Total-Count"));
+    // A deletion can remove the last entry on the current page.
+    if (!apps.length && start > 0 && start >= total) {
+      return loadApps(Math.max(0, Math.ceil(total / PAGE_SIZE) - 1) * PAGE_SIZE);
+    }
+    offset = start;
+    if (!apps.length) {
+      showMessage(q ? "No matching apps. Try a different search." : "No packed apps yet.");
+      return;
+    }
+    const end = offset + apps.length;
+    count.textContent = `${offset + 1}–${end} of ${total}`;
+    pages.hidden = total <= PAGE_SIZE;
+    prev.disabled = offset === 0;
+    next.disabled = end >= total;
+    list.innerHTML = apps.map(renderAppCard).join("");
+  } catch (err) {
+    if (!signal.aborted) showMessage(err.message);
+  } finally {
+    if (!signal.aborted) list.removeAttribute("aria-busy");
+  }
 }
 
-async function downloadMapping(appId, pkg) {
-  downloadFile(`/apps/${appId}/mapping`, `${pkg}_mapping.txt`);
+function handleAction(event) {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const card = button.closest(".app-card");
+  const { appId, package: pkg } = card.dataset;
+  switch (button.dataset.action) {
+    case "details": {
+      const details = card.querySelector(".app-card-details");
+      details.hidden = !details.hidden;
+      button.setAttribute("aria-expanded", String(!details.hidden));
+      break;
+    }
+    case "download": downloadApp(appId, pkg); break;
+    case "delete": deleteApp(appId, pkg); break;
+    case "mapping-download": downloadFile(`/apps/${appId}/mapping`, `${pkg}_mapping.txt`); break;
+    case "mapping-upload": uploadMapping(appId, card, button); break;
+  }
 }
 
-// ── Download / delete ──────────────────────────────────────────────────────
+async function uploadMapping(appId, card, button) {
+  const input = card.querySelector("input[type=file]");
+  if (!input.files[0]) { alert("Select a mapping.txt first."); return; }
+  const body = new FormData();
+  body.append("file", input.files[0]);
+  const status = card.querySelector(".mapping-status");
+  status.textContent = "";
+  input.disabled = button.disabled = true;
+  try {
+    const res = await apiFetch(`/apps/${appId}/mapping/upload`, { method: "POST", body });
+    if (!res.ok) throw new Error((await res.json()).detail);
+    card.querySelector(".mapping").hidden = false;
+    input.value = "";
+    status.textContent = "Uploaded successfully";
+  } catch (err) {
+    alert("Upload failed: " + err.message);
+  } finally {
+    input.disabled = button.disabled = false;
+  }
+}
+
 export function downloadApp(appId, pkg) {
-  downloadFile(`/apps/${appId}/download`, `${pkg}_packed.apk`);
+  return downloadFile(`/apps/${appId}/download`, `${pkg}_packed.apk`);
 }
 
-async function deleteApp(appId) {
-  if (!confirm("Delete this packed APK?")) return;
+async function deleteApp(appId, pkg) {
+  if (!confirm(`Delete this build of ${pkg} and its mapping?`)) return;
   try {
     const res = await apiFetch(`/apps/${appId}`, { method: "DELETE" });
-    if (!res.ok) { alert("Delete failed"); return; }
-    document.getElementById(`app-${appId}`)?.remove();
-    const list = document.getElementById("apps-list");
-    if (!list.children.length) list.innerHTML = '<div class="empty-state">No packed apps yet.</div>';
-  } catch (err) { alert("Error: " + err.message); }
+    if (!res.ok) throw new Error((await res.json()).detail);
+    loadApps(offset);
+  } catch (err) {
+    alert("Delete failed: " + err.message);
+  }
 }

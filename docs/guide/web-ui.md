@@ -1,7 +1,7 @@
 # Web UI
 
-The server bundles a single-page UI at `/`. It is the only endpoint that does not
-require an API key — everything it then calls does.
+The server bundles a single-page UI at `/`. You can open the page without an
+API key. Save a valid key to access your apps and start jobs.
 
 Start it with Docker (see **[Installation](../getting-started/installation.md)**) and
 open <http://localhost:8000>.
@@ -23,8 +23,13 @@ open <http://localhost:8000>.
 
 ## Packed app list
 
-Below the uploader is the list of everything packed so far, backed by
-[`GET /apps`](rest-api.md#list-packed-apps). For each app you can:
+**Packed Apps** shows the ten newest builds. Type part of a package name, app
+ID or SHA-256 digest to search the entire history. Use **Previous** and **Next**
+to page through the results. Clear the search field to see all builds again.
+
+Open **Details** to see a build’s full ID and checksum. After a mapping upload,
+**Download mapping.txt** becomes available immediately. The list uses
+[`GET /apps`](rest-api.md#list-packed-apps) and supports the following actions.
 
 - Download the protected APK
 - Upload a ProGuard `mapping.txt` to keep alongside it, and download it later

@@ -207,3 +207,20 @@ def test_cert_fingerprint_is_stable_sha256(keystore):
 def test_cert_fingerprint_rejects_wrong_password(keystore):
     with pytest.raises(ValueError, match=r"(?i)mac|decrypt|invalid"):
         extract_cert_fingerprint(keystore.path, "wrong-password")
+
+
+def test_sdk_signer_passes_passwords_only_in_child_environment(monkeypatch, apk):
+    from fuin.apk import signing
+
+    def fake_run(argv, **kwargs):
+        env = kwargs["env"]
+        for option, value in [("--ks-pass", "test-store"), ("--key-pass", "test-key")]:
+            reference = argv[argv.index(option) + 1]
+            assert reference.startswith("env:")
+            assert env[reference.removeprefix("env:")] == value
+            assert all(value not in arg for arg in argv)
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(signing, "find_build_tool", lambda name: "apksigner")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    signing.sign_apk(apk, "release.p12", "release", "test-store", "test-key")
