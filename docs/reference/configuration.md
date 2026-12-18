@@ -22,6 +22,7 @@ Only the server reads these. The packer ignores them.
 | `FUIN_MAX_MAPPING_MB` | no | `50` | Largest accepted ProGuard mapping upload, in MB |
 | `FUIN_CLEANUP_DAYS` | no | `30` | Delete packed apps older than this many days at startup. `0` disables cleanup. Negative values prevent startup. |
 | `FUIN_WEBHOOK_URL` | no | — | Comma-separated URLs to POST to when a pack job finishes |
+| `FUIN_R8_JAR` | no | — | Path to a standalone R8 jar when the SDK `retrace` command is unavailable. Requires Java. |
 | `FUIN_WEBHOOK_ALLOW_HTTP` | no | `false` | Permit `http://` webhook targets as well as `https://` |
 
 !!! warning "Webhook targets are validated"

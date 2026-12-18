@@ -31,6 +31,10 @@ A missing or wrong key returns `401` with `{"detail": "Invalid API key"}`.
 | `GET` | `/jobs/{job_id}` | Poll job status |
 | `GET` | `/apps` | [Search and page through packed apps](../guide/rest-api.md#list-packed-apps) with `q`, `limit` and `offset` |
 | `GET` | `/apps/{app_id}/download` | Download the packed APK |
+| `GET` | `/apps/storage` | Measure tracked APK and mapping usage |
+| `PATCH` | `/apps/{app_id}` | Edit tags, note or favorite status |
+| `GET` | `/apps/{app_id}/compare?base_id=…` | Compare input metadata for two stored builds |
+| `POST` | `/apps/{app_id}/retrace` | Restore a stack trace using the stored mapping |
 | `POST` | `/apps/{app_id}/mapping/upload` | Upload a ProGuard `mapping.txt` |
 | `GET` | `/apps/{app_id}/mapping` | Download the ProGuard `mapping.txt` |
 | `DELETE` | `/apps/{app_id}` | Delete an app, its APK and its mapping |
@@ -48,8 +52,10 @@ Usage examples live in the **[REST API guide](../guide/rest-api.md)**.
 | `401` | Missing or incorrect API key |
 | `404` | Unknown `app_id` or `job_id`, or the file is gone from disk |
 | `409` | Another request changed the mapping or deleted the app during a write |
-| `413` | Upload exceeds `FUIN_MAX_UPLOAD_MB` / `FUIN_MAX_MAPPING_MB` |
+| `413` | Upload exceeds the configured limit or Retrace output exceeds 2 MiB |
 | `422` | Invalid request body or query parameter |
+| `503` | R8 Retrace unavailable |
+| `504` | Retrace exceeded 30 seconds |
 
 Errors use FastAPI's shape:
 
@@ -128,6 +134,9 @@ Each element of the `GET /apps` array describes one build. The response header
 | `apk_signature` | string | SHA-256 of the packed APK |
 | `analysis` | object \| null | APK metadata |
 | `has_mapping` | bool | Whether a `mapping.txt` is stored |
+| `tags` | string[] | Tags for this build |
+| `note` | string | Free-form build note |
+| `favorite` | bool | Whether the build is starred |
 | `created_at` | string \| null | ISO 8601 timestamp |
 
 ---

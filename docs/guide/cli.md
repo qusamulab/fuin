@@ -5,6 +5,7 @@
 ```bash
 fuin-pack pack <input.apk> <output.apk> [options]
 fuin-pack analyze <input.apk> [--json] [options]
+fuin-pack check <input.apk> [--baseline previous.apk] [--strict] [--json]
 ```
 
 ---
@@ -130,9 +131,32 @@ highly compressed APKs.
 
 ---
 
+## Check
+
+Run this on the signed artifact you intend to distribute. Install Android
+build-tools and Java so that `apksigner verify --print-certs` can run.
+
+```bash
+fuin-pack check release.apk --baseline previous-release.apk \
+  --min-target-sdk 35 --max-growth 10 --strict --json
+```
+
+Verification failure, missing verification tools, recognized Android or fuin
+debug certificates, enabled or unreadable `android:debuggable`, invalid SDK
+settings and targets below `--min-target-sdk` are errors. The debug key check
+uses the certificate common name. Confirm the release signer separately.
+
+With `--baseline`, both APKs must have the same package. New permissions, a
+lower target API, a higher minimum API and size growth above `--max-growth`
+(integer percent, default 10) generate warnings. An unknown minimum API also
+raises a warning. Without a baseline, comparisons are skipped.
+
+The command exits with 1 for errors or, with `--strict`, warnings too. Invalid
+arguments or unreadable inputs exit with 2. A successful check exits with 0.
+
 ## Exit behaviour
 
-`fuin-pack` exits non-zero and prints a traceback on failure. Common causes:
+`pack` and `analyze` exit non-zero and print a traceback on failure. Common causes:
 
 | Message | Cause |
 |---|---|

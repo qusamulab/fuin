@@ -11,21 +11,47 @@ open <http://localhost:8000>.
 1. **Enter your API key** — the value of `FUIN_API_KEY` — and press **Save**. It is
    kept in browser storage and sent as `X-API-Key` on every request.
 2. **Drop an `.apk`** onto the upload area, or click to browse.
-3. **Select encryption targets.** DEX files are always encrypted. Toggle individual
+3. **Review release checks.** The server verifies the input signature and reads
+   the manifest. It compares size, SDK levels and permissions with the most
+   recent stored input for this package. A missing baseline skips comparisons.
+   If the server would use a temporary debug key, it flags output signing separately.
+   Findings are advisory. Use [the CLI check](cli.md#check) on the final APK before shipping.
+4. **Select encryption targets.** DEX files are always encrypted. Toggle individual
    native libraries and assets, then choose the runtime protection options.
-4. **Press Pack APK and watch progress.** The UI subscribes to
+5. **Set optional notifications.** Open **Application class & notifications** and
+   paste a Slack or Discord incoming webhook URL. Separate multiple URLs with commas.
+6. **Press Pack APK and watch progress.** The UI subscribes to
    [`GET /jobs/{id}/stream`](rest-api.md#stream-progress) and shows each stage as it
    happens: `patching_manifest` → `encrypting_dex` → `injecting` → `aligning` →
    `signing` → `done`.
-5. **Download** the packed APK when the job finishes.
+7. **Download** the packed APK when the job finishes.
 
-![Web UI recording: select encryption targets, pack an APK, download it and upload a mapping](../demo.gif)
+![The upload panel and build history with sample data](../images/dashboard.png)
 
 ## Packed app list
 
 **Packed Apps** shows the ten newest builds. Type part of a package name, app
-ID or SHA-256 digest to search the entire history. Use **Previous** and **Next**
+ID, tag, note or SHA-256 digest to search the entire history. Use **Previous** and **Next**
 to page through the results. Clear the search field to see all builds again.
+
+The storage bar counts each tracked file once, including when multiple builds
+share an APK. It covers all builds regardless of the search filter. It excludes
+the database and untracked files. Refresh to pick up changes on disk.
+
+Click the star beside a build, then select **Favorites** to narrow the list.
+Open **Details** to add comma-separated tags and a note, then **Save details**.
+Favorites follow the same retention schedule as all other builds.
+
+### Compare two builds
+
+Click **Compare** on the older build, then **Compare to** on another build of the
+same package. Search and pagination keep the baseline selected. The table compares
+input APKs, including version, size, SDK, DEX and component counts. Permission
+changes are listed below the table. **Clear** resets the baseline.
+
+![Example of a camera permission addition and an 11.03% size increase](../images/comparison.png)
+
+### Restore a stack trace
 
 Open **Details** to see a build’s full ID and checksum. After a mapping upload,
 **Download mapping.txt** becomes available immediately. The list uses
@@ -34,6 +60,19 @@ Open **Details** to see a build’s full ID and checksum. After a mapping upload
 - Download the protected APK
 - Upload a ProGuard `mapping.txt` to keep alongside it, and download it later
 - Delete the app, which removes both the database row and the files on disk
+
+Open **Retrace a crash**, paste the Java or Kotlin stack trace and click
+**Retrace**. Use the mapping generated for that exact build. The server runs
+Android R8 Retrace locally and does not store the crash report. Docker includes
+the tool. For other installs put `retrace` on PATH or install the Android SDK
+Command-line Tools under `$ANDROID_HOME/cmdline-tools/latest`.
+
+![R8 Retrace restoring a method name and source line](../images/retrace.png)
+
+Use **Copy result** to copy the restored trace. If the tool is unavailable
+(HTTP 503), check `retrace --version` on the **server** or set
+[`FUIN_R8_JAR`](../reference/configuration.md) and install Java. For a timeout
+or a response larger than 2 MiB, retry with a shorter trace.
 
 Old entries are cleaned up automatically after
 [`FUIN_CLEANUP_DAYS`](../reference/configuration.md) days.

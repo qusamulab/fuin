@@ -33,6 +33,15 @@ fuin ships a composite action, so a release workflow can pack the APK it just bu
 | `no-native-encrypt` | no | `false` | Skip `.so` encryption |
 | `no-resource-encrypt` | no | `false` | Skip asset encryption |
 | `python-version` | no | `3.15` | Python to set up (3.15 or newer) |
+| `release-check` | no | `false` | Run `fuin-pack check --strict` against the output and fail on errors or warnings |
+| `baseline-apk` | no | — | Previous packed APK of the same package |
+| `min-target-sdk` | no | — | Minimum acceptable target API |
+| `max-growth` | no | `10` | Maximum allowed size increase in percent |
+
+Enable `release-check: "true"` on a release runner with Java, Android
+build-tools and your release signing key configured. Supply a workspace path
+for `baseline-apk` to check permission additions and size growth. See the
+[CLI guide](cli.md#check) for the complete checks and exit codes.
 
 ## Outputs
 

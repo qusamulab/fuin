@@ -18,9 +18,10 @@ docker compose up --build
 Then at <http://localhost:8000>:
 
 1. Enter your API key and press **Save**
-2. Drag and drop an `.apk`
-3. Watch the live progress bar
-4. Click **Download packed APK**
+2. Drop an `.apk` and review **Release checks**. A fresh installation uses a
+   temporary debug key, so expect an output signing warning on this first run.
+3. Click **Pack APK** and watch the progress bar.
+4. Click **Download packed APK**.
 
 More detail: **[Web UI](../guide/web-ui.md)**
 
@@ -82,6 +83,18 @@ curl -OJ "http://localhost:8000/apps/$APP/download" \
 More detail: **[REST API](../guide/rest-api.md)**
 
 ---
+
+## Check a release
+
+Use a signed release APK with Android build-tools available. The default
+temporary debug key will trigger a release error.
+
+```bash
+fuin-pack check MyApp-protected.apk --strict
+```
+
+For later releases, add `--baseline previous-protected.apk` to review new
+permissions and size growth. See [exit codes and thresholds](../guide/cli.md#check).
 
 ## Verify the result
 
