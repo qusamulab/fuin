@@ -68,6 +68,7 @@ importing `apk` from `axml`, the code probably belongs on the other side of that
 The web UI lives in `src/fuin/server/static/`. Keep page structure in `index.html`,
 styles in `styles.css`, and browser code in `js/`. `app.js` initializes the page;
 `analysis.js`, `pack.js`, `progress.js` and `apps.js` own their respective features.
+`app-card.js` renders the packed app details and mapping controls.
 `api.js` handles the API key and authenticated requests; `ui.js` shares formatting
 and metadata markup. Use DOM event listeners for both static and rendered buttons
 so feature functions can stay scoped to their modules.
@@ -123,11 +124,17 @@ tests/
 ├── test_crypto.py
 ├── test_manifest.py
 ├── test_pipeline.py     # end-to-end pack
-├── test_jobs.py         # concurrent SSE subscribers, reconnect and disconnect
-├── test_server.py       # FastAPI endpoints, including a job run to completion
 ├── test_signing.py      # v1/v2 signing, cert fingerprint
 ├── test_string_encrypt.py
-└── test_webhooks.py     # webhook target validation (SSRF)
+└── server/
+    ├── conftest.py      # isolated storage, public and authenticated clients
+    ├── test_apps.py     # app search and pagination
+    ├── test_app_files.py # mapping replacement, deletion and retention
+    ├── test_jobs.py     # SSE subscribers, reconnect and disconnect
+    ├── test_job_status.py # REST status and recovery after restart
+    ├── test_pack.py     # analysis, packing and progress through completion
+    ├── test_ui.py       # public page and module imports
+    └── test_webhooks.py # webhook target validation
 ```
 
 ### Exercise the fallbacks
@@ -232,7 +239,7 @@ its references.
 | Packer-only install | Builds the wheel, installs it with no extras, packs an APK |
 | Alembic migrations | upgrade → downgrade → upgrade, plus a schema-drift check |
 | Docs | `mkdocs build --strict` |
-| Gradle plugin | Builds the plugin |
+| Gradle plugin | Builds the plugin and tests the HTTP client against a local server |
 | Android stub | Builds the stub AAR |
 | Docker build | Builds the image, starts it, and serves a request |
 

@@ -15,12 +15,12 @@ Only the server reads these. The packer ignores them.
 
 | Variable | Required | Default | Description |
 |---|:-:|---|---|
-| `FUIN_API_KEY` | **yes** | — | API key for every endpoint except `GET /`. The server refuses to start without it. |
+| `FUIN_API_KEY` | **yes** | — | API key for apps, jobs, analysis and packing. The server refuses to start without it. |
 | `FUIN_PACKED_DIR` | no | `./data/packed_apks` | Where packed APKs and mapping files are written |
 | `FUIN_DATABASE_URL` | no | `sqlite:///./data/fuin.db` | SQLAlchemy database URL |
 | `FUIN_MAX_UPLOAD_MB` | no | `500` | Largest accepted APK upload, in MB |
 | `FUIN_MAX_MAPPING_MB` | no | `50` | Largest accepted ProGuard mapping upload, in MB |
-| `FUIN_CLEANUP_DAYS` | no | `30` | Delete packed apps older than this many days at startup. `0` disables cleanup. |
+| `FUIN_CLEANUP_DAYS` | no | `30` | Delete packed apps older than this many days at startup. `0` disables cleanup. Negative values prevent startup. |
 | `FUIN_WEBHOOK_URL` | no | — | Comma-separated URLs to POST to when a pack job finishes |
 | `FUIN_WEBHOOK_ALLOW_HTTP` | no | `false` | Permit `http://` webhook targets as well as `https://` |
 

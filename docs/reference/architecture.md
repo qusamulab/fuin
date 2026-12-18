@@ -152,10 +152,10 @@ fuin/
 │       ├── pipeline.py        # the only boundary into the core packer
 │       ├── jobs.py            # in-memory job store
 │       ├── background.py      # detached-task helper
-│       ├── files.py           # scoped temporary APK files
+│       ├── files.py           # temporary files and file cleanup
 │       ├── uploads.py         # HTTP upload validation and size limits
 │       ├── routers/           # HTTP routes by resource
-│       ├── services/          # pack, cleanup, webhook
+│       ├── services/          # app storage, pack, cleanup, webhook
 │       └── static/            # web UI, served without a frontend build step
 │           ├── index.html     # page structure
 │           ├── styles.css     # visual styles
@@ -165,7 +165,8 @@ fuin/
 │               ├── analysis.js  # APK selection and encryption targets
 │               ├── pack.js      # pack submission, SSE, result display
 │               ├── progress.js  # progress bar and stages
-│               ├── apps.js      # packed apps and ProGuard mappings
+│               ├── apps.js      # app search, navigation and actions
+│               ├── app-card.js  # packed app and mapping details
 │               └── ui.js        # shared formatting and metadata rendering
 ├── jvm/
 │   ├── stub/                  # Android stub (Kotlin, minSdk 24)
@@ -181,7 +182,8 @@ fuin/
 │   └── gradle-plugin/         # Gradle plugin
 ├── migrations/                # Alembic
 ├── tests/
-│   └── fixtures/              # AXML and APK builders
+│   ├── fixtures/              # AXML and APK builders
+│   └── server/                # isolated service and HTTP tests
 ├── docs/                      # this site
 ├── action.yml                 # GitHub composite action
 ├── Dockerfile
@@ -219,6 +221,11 @@ routers/  →  services/  →  repositories.py  →  database.py
 and pass it unchanged to the background job, which keeps omitted protection
 options distinct from explicit `false` values. Upload validation lives outside
 `routers/`, and analysis and packing share scoped temporary-file cleanup.
+
+`services/app_service.py` coordinates database updates and file storage. Mapping
+uploads write a separate file and publish its path on commit. Both the delete
+route and retention cleanup commit the database changes before removing files.
+The repository checks for other references to each packed APK.
 
 **Web UI** (`server/static/`) uses native ES modules, with `app.js` as its entry
 point. Feature modules depend on `api.js` for authenticated requests and `ui.js`

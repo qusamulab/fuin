@@ -22,7 +22,7 @@ abstract class FuinPackTask : DefaultTask() {
 
     @TaskAction
     fun pack() {
-        val apkDir = File(project.buildDir, "outputs/apk/release")
+        val apkDir = project.layout.buildDirectory.dir("outputs/apk/release").get().asFile
         val apks = apkDir.listFiles { f -> f.extension == "apk" && !f.name.contains("packed") }
             ?: throw GradleException("No release APK found in ${apkDir.absolutePath}")
 
@@ -52,12 +52,6 @@ abstract class FuinPackTask : DefaultTask() {
         if (extension.keystoreAlias.isPresent) {
             cmd += listOf("--key-alias", extension.keystoreAlias.get())
         }
-        if (extension.keystorePassword.isPresent) {
-            cmd += listOf("--store-pass", extension.keystorePassword.get())
-        }
-        if (extension.keyPassword.isPresent) {
-            cmd += listOf("--key-pass", extension.keyPassword.get())
-        }
         if (extension.rootDetection.getOrElse(false)) {
             cmd += "--root-detection"
         }
@@ -74,20 +68,22 @@ abstract class FuinPackTask : DefaultTask() {
             cmd += "--no-resource-encrypt"
         }
 
-        logger.lifecycle("Fuin: running ${cmd.joinToString(" ")}")
+        logger.lifecycle("Fuin: packing ${input.name} via CLI")
 
-        val process = ProcessBuilder(cmd)
-            .redirectErrorStream(true)
-            .start()
+        val builder = ProcessBuilder(cmd).redirectErrorStream(true)
+        val env = builder.environment()
+        extension.keystorePassword.orNull?.let { env["FUIN_KEYSTORE_STORE_PASS"] = it }
+        extension.keyPassword.orNull?.let { env["FUIN_KEYSTORE_KEY_PASS"] = it }
+        val process = builder.start()
 
-        val output_text = process.inputStream.bufferedReader().readText()
+        val outputText = process.inputStream.bufferedReader().use { it.readText() }
         val exitCode = process.waitFor()
 
         if (exitCode != 0) {
-            throw GradleException("fuin-pack failed (exit $exitCode):\n$output_text")
+            throw GradleException("fuin-pack failed (exit $exitCode):\n$outputText")
         }
 
-        logger.info(output_text)
+        logger.info(outputText)
     }
 
     private fun packViaServer(input: File, output: File) {
@@ -100,11 +96,7 @@ abstract class FuinPackTask : DefaultTask() {
 
         logger.lifecycle("Fuin: uploading to $serverUrl/pack ...")
 
-        // Use OkHttp for multipart upload
-        val client = okhttp3.OkHttpClient.Builder()
-            .callTimeout(java.time.Duration.ofMinutes(10))
-            .build()
-
+        val client = FuinServerClient(serverUrl, apiKey)
         val body = okhttp3.MultipartBody.Builder()
             .setType(okhttp3.MultipartBody.FORM)
             .addFormDataPart(
@@ -119,56 +111,21 @@ abstract class FuinPackTask : DefaultTask() {
             .addFormDataPart("encrypt_assets", extension.encryptResources.getOrElse(true).toString())
             .build()
 
-        val request = okhttp3.Request.Builder()
-            .url("$serverUrl/pack")
-            .header("X-API-Key", apiKey)
-            .post(body)
-            .build()
-
-        val response = client.newCall(request).execute()
-        if (!response.isSuccessful) {
-            throw GradleException("Fuin server returned ${response.code}: ${response.body?.string()}")
-        }
-
-        val json = org.json.JSONObject(response.body!!.string())
-        val jobId = json.getString("job_id")
+        val jobId = client.submit(body)
         logger.lifecycle("Fuin: job started: $jobId")
 
-        // Poll for completion
-        var attempts = 0
-        while (attempts < 120) {
+        repeat(120) {
             Thread.sleep(2000)
-            val statusReq = okhttp3.Request.Builder()
-                .url("$serverUrl/jobs/$jobId")
-                .header("X-API-Key", apiKey)
-                .get()
-                .build()
-
-            val statusResp = client.newCall(statusReq).execute()
-            val statusJson = org.json.JSONObject(statusResp.body!!.string())
-            val status = statusJson.getString("status")
-
-            when (status) {
+            val job = client.status(jobId)
+            when (job.getString("status")) {
                 "done" -> {
-                    val appId = statusJson.getJSONObject("result").getString("app_id")
-                    // Download packed APK
-                    val dlReq = okhttp3.Request.Builder()
-                        .url("$serverUrl/apps/$appId/download")
-                        .header("X-API-Key", apiKey)
-                        .get()
-                        .build()
-                    val dlResp = client.newCall(dlReq).execute()
-                    output.writeBytes(dlResp.body!!.bytes())
+                    val result = job.getJSONObject("result")
+                    client.download(result.getString("app_id"), output)
                     return
                 }
-                "error" -> {
-                    val error = statusJson.optString("error", "unknown error")
-                    throw GradleException("Fuin pack failed: $error")
-                }
+                "error" -> throw GradleException("Fuin pack failed: ${job.optString("error", "unknown error")}")
             }
-            attempts++
         }
-
         throw GradleException("Fuin pack timed out after 4 minutes")
     }
 }

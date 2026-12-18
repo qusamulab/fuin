@@ -1,83 +1,17 @@
 import io
 import json
 import os
-import re
 import time
 import zipfile
-from html.parser import HTMLParser
-from urllib.parse import urljoin
 
 import pytest
-from fastapi.testclient import TestClient
 
-from fuin.server import deps, jobs
-from fuin.server.main import app
+from fuin.server import jobs
 from tests.fixtures import make_minimal_apk
 
-API_KEY = "test-key"
 
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("FUIN_API_KEY", API_KEY)
-    monkeypatch.setenv("FUIN_PACKED_DIR", str(tmp_path / "packed"))
-    monkeypatch.setenv("FUIN_DATABASE_URL", f"sqlite:///{tmp_path}/test.db")
-
-    # Settings are read from the environment per call, so only the cached
-    # engine and the in-memory job store need clearing between tests.
-    deps.reset_engine()
-    jobs.reset_jobs()
-
-    with TestClient(app) as c:
-        yield c
-
-    deps.reset_engine()
-    jobs.reset_jobs()
-
-
-def test_ui_accessible(client):
-    resp = client.get("/")
-    assert resp.status_code == 200
-    assert "text/html" in resp.headers["content-type"]
-
-
-def test_ui_assets_and_module_imports_are_served_without_auth(client):
-    class Assets(HTMLParser):
-        urls: list[str]
-
-        def __init__(self):
-            super().__init__()
-            self.urls = []
-
-        def handle_starttag(self, tag, attrs):
-            attributes = dict(attrs)
-            if tag == "script" and attributes.get("src"):
-                self.urls.append(attributes["src"])
-            if tag == "link" and attributes.get("rel") == "stylesheet":
-                self.urls.append(attributes["href"])
-
-    assets = Assets()
-    assets.feed(client.get("/").text)
-    assert assets.urls
-    pending = list(assets.urls)
-    visited = set()
-    while pending:
-        url = pending.pop()
-        if url in visited:
-            continue
-        visited.add(url)
-        response = client.get(url)
-        assert response.status_code == 200, url
-        if url.endswith(".js"):
-            assert "javascript" in response.headers["content-type"]
-            imports = re.findall(r'from\s+"([^"]+)"', response.text)
-            pending.extend(urljoin(url, module) for module in imports)
-        elif url.endswith(".css"):
-            assert "text/css" in response.headers["content-type"]
-
-
-def test_pack_requires_auth(client):
-    resp = client.post(
+def test_pack_requires_auth(public_client):
+    resp = public_client.post(
         "/pack", files={"file": ("test.apk", b"PK\x03\x04", "application/octet-stream")}
     )
     assert resp.status_code == 401
@@ -87,7 +21,6 @@ def test_pack_rejects_non_apk(client):
     resp = client.post(
         "/pack",
         files={"file": ("test.txt", b"not an apk", "text/plain")},
-        headers={"X-API-Key": API_KEY},
     )
     assert resp.status_code == 400
 
@@ -96,7 +29,6 @@ def test_pack_rejects_invalid_zip(client):
     resp = client.post(
         "/pack",
         files={"file": ("test.apk", b"not a zip", "application/octet-stream")},
-        headers={"X-API-Key": API_KEY},
     )
     assert resp.status_code == 400
 
@@ -106,49 +38,9 @@ def test_pack_returns_job_id(client):
     resp = client.post(
         "/pack",
         files={"file": ("test.apk", apk_bytes, "application/vnd.android.package-archive")},
-        headers={"X-API-Key": API_KEY},
     )
     assert resp.status_code == 200
     assert "job_id" in resp.json()
-
-
-def test_list_apps_requires_auth(client):
-    resp = client.get("/apps")
-    assert resp.status_code == 401
-
-
-def test_list_apps_empty(client):
-    resp = client.get("/apps", headers={"X-API-Key": API_KEY})
-    assert resp.status_code == 200
-    assert resp.json() == []
-
-
-def test_job_status_not_found(client):
-    resp = client.get("/jobs/nonexistent-job-id", headers={"X-API-Key": API_KEY})
-    assert resp.status_code == 404
-
-
-def test_download_not_found(client):
-    resp = client.get("/apps/nonexistent-app-id/download", headers={"X-API-Key": API_KEY})
-    assert resp.status_code == 404
-
-
-def test_delete_not_found(client):
-    resp = client.delete("/apps/nonexistent-app-id", headers={"X-API-Key": API_KEY})
-    assert resp.status_code == 404
-
-
-def test_health_needs_no_auth(client):
-    resp = client.get("/health")
-
-    assert resp.status_code == 200
-    assert resp.json() == {"status": "ok"}
-
-
-def test_wrong_api_key_is_rejected(client):
-    resp = client.get("/apps", headers={"X-API-Key": "not-the-key"})
-
-    assert resp.status_code == 401
 
 
 @pytest.mark.parametrize("route", ["/pack", "/analyze"])
@@ -161,33 +53,30 @@ def test_upload_limit_is_enforced_on_every_upload_route(client, monkeypatch, rou
     resp = client.post(
         route,
         files={"file": ("big.apk", oversized, "application/vnd.android.package-archive")},
-        headers={"X-API-Key": API_KEY},
     )
 
     assert resp.status_code == 413
 
 
 def test_pack_job_runs_to_completion_and_persists_the_app(client):
-    """The only test that actually executes the async job body."""
     resp = client.post(
         "/pack",
         files={"file": ("test.apk", make_minimal_apk(), "application/octet-stream")},
-        headers={"X-API-Key": API_KEY},
     )
     job_id = resp.json()["job_id"]
 
     status = _await_terminal(client, job_id)
     assert status["status"] == "done", status
 
-    listed = client.get("/apps", headers={"X-API-Key": API_KEY}).json()
+    listed = client.get("/apps").json()
     assert len(listed) == 1
     assert listed[0]["package_name"] == "com.example.test"
 
-    download = client.get(f"/apps/{listed[0]['app_id']}/download", headers={"X-API-Key": API_KEY})
+    download = client.get(f"/apps/{listed[0]['app_id']}/download")
     assert download.status_code == 200
     assert download.content.startswith(b"PK\x03\x04")
 
-    stream = client.get(f"/jobs/{job_id}/stream", headers={"X-API-Key": API_KEY})
+    stream = client.get(f"/jobs/{job_id}/stream")
     assert stream.status_code == 200
     assert stream.headers["cache-control"] == "no-cache"
     assert stream.headers["x-accel-buffering"] == "no"
@@ -201,7 +90,6 @@ def test_pack_job_records_an_error_for_an_apk_without_dex(client):
     resp = client.post(
         "/pack",
         files={"file": ("test.apk", _apk_without_dex(), "application/octet-stream")},
-        headers={"X-API-Key": API_KEY},
     )
 
     status = _await_terminal(client, resp.json()["job_id"])
@@ -222,41 +110,12 @@ def test_job_error_does_not_leak_server_paths(client, monkeypatch):
     resp = client.post(
         "/pack",
         files={"file": ("test.apk", make_minimal_apk(), "application/octet-stream")},
-        headers={"X-API-Key": API_KEY},
     )
     status = _await_terminal(client, resp.json()["job_id"])
 
     assert status["status"] == "error"
     assert "/srv/secret" not in status["error"]
     assert "OSError" in status["error"]
-
-
-def test_jobs_stranded_by_a_restart_are_failed_at_startup(client):
-    """The in-memory store does not survive a restart; the rows do."""
-    from sqlalchemy.orm import Session
-
-    from fuin.server.repositories import JobRepository
-    from fuin.server.services.cleanup_service import fail_stranded_jobs
-
-    engine = deps.get_engine()
-    with Session(engine) as session:
-        JobRepository(session).create("orphan-job", status="running")
-        session.commit()
-
-    assert fail_stranded_jobs(engine) == 1
-
-    resp = client.get("/jobs/orphan-job", headers={"X-API-Key": API_KEY})
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "error"
-
-
-@pytest.mark.parametrize("auth", [False, True])
-def test_job_stream_requires_auth_and_known_job(client, auth):
-    headers = {"X-API-Key": API_KEY} if auth else {}
-
-    response = client.get("/jobs/unknown/stream", headers=headers)
-
-    assert response.status_code == (404 if auth else 401)
 
 
 def test_pack_failure_resets_progress_in_memory_and_database(client, monkeypatch):
@@ -270,7 +129,6 @@ def test_pack_failure_resets_progress_in_memory_and_database(client, monkeypatch
     response = client.post(
         "/pack",
         files={"file": ("test.apk", make_minimal_apk(), "application/octet-stream")},
-        headers={"X-API-Key": API_KEY},
     )
     job_id = response.json()["job_id"]
     status = _await_terminal(client, job_id)
@@ -280,7 +138,7 @@ def test_pack_failure_resets_progress_in_memory_and_database(client, monkeypatch
     assert status["error"] == "Signing failed"
 
     jobs.reset_jobs()
-    persisted = client.get(f"/jobs/{job_id}", headers={"X-API-Key": API_KEY}).json()
+    persisted = client.get(f"/jobs/{job_id}").json()
     assert persisted == status
 
 
@@ -297,7 +155,6 @@ def test_analyze_form_options_match_cli_selection(client):
         "/analyze",
         files={"file": ("test.apk", apk_bytes, "application/octet-stream")},
         data={"encrypt_native": "false", "exclude_files": " assets/keep.json, ,"},
-        headers={"X-API-Key": API_KEY},
     )
 
     assert response.status_code == 200
@@ -336,14 +193,13 @@ def test_pack_form_preserves_selection_and_protection_options(client, monkeypatc
             )
         },
         data=data,
-        headers={"X-API-Key": API_KEY},
     )
     assert response.status_code == 200
     status = _await_terminal(client, response.json()["job_id"])
     assert status["status"] == "done", status
 
     app_id = status["result"]["app_id"]
-    download = client.get(f"/apps/{app_id}/download", headers={"X-API-Key": API_KEY})
+    download = client.get(f"/apps/{app_id}/download")
     assert download.status_code == 200
     with zipfile.ZipFile(io.BytesIO(download.content)) as packed:
         assert packed.read("lib/arm64-v8a/libtest.so") == b"library"
@@ -362,9 +218,6 @@ def test_pack_form_preserves_selection_and_protection_options(client, monkeypatc
 
 
 def _apk_without_dex() -> bytes:
-    import io
-    import zipfile
-
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("AndroidManifest.xml", b"<manifest/>")
@@ -372,16 +225,11 @@ def _apk_without_dex() -> bytes:
 
 
 def _await_terminal(client, job_id: str, timeout: float = 60.0) -> dict:
-    """Poll until the background job reaches a terminal state.
-
-    TestClient drives the event loop only while a request is in flight, so
-    polling is what lets the spawned task make progress at all. The sleep in
-    between gives the pipeline's executor thread room to actually run.
-    """
+    """Poll until the background job reaches a terminal state."""
     deadline = time.monotonic() + timeout
     payload: dict = {}
     while time.monotonic() < deadline:
-        payload = client.get(f"/jobs/{job_id}", headers={"X-API-Key": API_KEY}).json()
+        payload = client.get(f"/jobs/{job_id}").json()
         if payload.get("status") in ("done", "error"):
             return payload
         time.sleep(0.02)

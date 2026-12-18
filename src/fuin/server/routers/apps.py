@@ -1,16 +1,19 @@
 """Packed-app listing, downloads, ProGuard mapping and deletion."""
 
 import logging
-import os
 import re
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 
 from fuin.server.config import get_server_settings
 from fuin.server.deps import Apps, CurrentApp, verify_api_key
+from fuin.server.repositories import AppChangedError
 from fuin.server.schemas import AppInfo, MappingUploaded, StatusResponse
+from fuin.server.services.app_service import delete_apps, save_mapping
+from fuin.server.uploads import validate_mapping_upload
 
 log = logging.getLogger(__name__)
 
@@ -21,24 +24,47 @@ def _safe_package_name(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9._\-]", "_", name) or "unknown"
 
 
-@router.get("", response_model=list[AppInfo])
-def list_apps(apps: Apps):
+@router.get(
+    "",
+    responses={
+        200: {
+            "headers": {
+                "X-Total-Count": {
+                    "description": "Number of matching apps before pagination",
+                    "schema": {"type": "integer"},
+                }
+            }
+        }
+    },
+)
+def list_apps(
+    apps: Apps,
+    response: Response,
+    q: Annotated[
+        str, Query(max_length=256, description="Package name, app ID or SHA-256 substring")
+    ] = "",
+    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+) -> list[AppInfo]:
+    """List newest first. Omit limit and offset to return all matching builds."""
+    entries, total = apps.list_newest_first(search=q, limit=limit, offset=offset)
+    response.headers["X-Total-Count"] = str(total)
     return [
         AppInfo(
             app_id=a.app_id,
             package_name=a.package_name,
             apk_signature=a.apk_signature,
             analysis=a.analysis,
-            has_mapping=bool(a.mapping_path and os.path.exists(a.mapping_path)),
+            has_mapping=bool(a.mapping_path and Path(a.mapping_path).is_file()),
             created_at=a.created_at.isoformat() if a.created_at else None,
         )
-        for a in apps.list_newest_first()
+        for a in entries
     ]
 
 
 @router.get("/{app_id}/download")
 def download_packed_apk(entry: CurrentApp):
-    if not entry.packed_apk_path or not os.path.exists(entry.packed_apk_path):
+    if not entry.packed_apk_path or not Path(entry.packed_apk_path).is_file():
         raise HTTPException(status_code=404, detail="Packed APK not found on disk")
     return FileResponse(
         entry.packed_apk_path,
@@ -48,28 +74,20 @@ def download_packed_apk(entry: CurrentApp):
 
 
 @router.post("/{app_id}/mapping/upload", response_model=MappingUploaded)
-async def upload_mapping(entry: CurrentApp, apps: Apps, file: UploadFile = File(...)):
+def upload_mapping(entry: CurrentApp, apps: Apps, file: UploadFile = File(...)):
     settings = get_server_settings()
-    content = await file.read()
-    if len(content) > settings.max_mapping_bytes:
-        raise HTTPException(
-            status_code=413,
-            detail=f"Mapping file too large (max {settings.max_mapping_bytes // (1024 * 1024)} MB)",
-        )
-
-    mapping_dir = Path(settings.packed_apk_dir) / "mappings"
-    mapping_dir.mkdir(parents=True, exist_ok=True)
-    mapping_path = mapping_dir / f"{entry.app_id}_mapping.txt"
-    mapping_path.write_bytes(content)
-
-    apps.set_mapping_path(entry, str(mapping_path))
-    apps.session.commit()
-    return MappingUploaded(status="uploaded", app_id=entry.app_id, size_bytes=len(content))
+    size = validate_mapping_upload(file, settings.max_mapping_bytes)
+    app_id = entry.app_id
+    try:
+        save_mapping(apps, entry, file.file, Path(settings.packed_apk_dir) / "mappings")
+    except AppChangedError as exc:
+        raise HTTPException(status_code=409, detail="App changed. Refresh and retry.") from exc
+    return MappingUploaded(status="uploaded", app_id=app_id, size_bytes=size)
 
 
 @router.get("/{app_id}/mapping")
 def download_mapping(entry: CurrentApp):
-    if not entry.mapping_path or not os.path.exists(entry.mapping_path):
+    if not entry.mapping_path or not Path(entry.mapping_path).is_file():
         raise HTTPException(status_code=404, detail="No mapping file for this app")
     return FileResponse(
         entry.mapping_path,
@@ -81,7 +99,9 @@ def download_mapping(entry: CurrentApp):
 @router.delete("/{app_id}", response_model=StatusResponse)
 def delete_app(entry: CurrentApp, apps: Apps):
     app_id = entry.app_id
-    apps.delete(entry)
-    apps.session.commit()
+    try:
+        delete_apps(apps, [entry])
+    except AppChangedError as exc:
+        raise HTTPException(status_code=409, detail="App changed. Refresh and retry.") from exc
     log.info("deleted app_id=%s", app_id)
     return StatusResponse(status="deleted")

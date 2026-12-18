@@ -1,47 +1,45 @@
-"""Data access for apps and job records.
+"""ORM queries for apps and jobs. Callers own the transaction and file I/O."""
 
-Every ORM query lives here. Previously sessions were opened and queried in
-three layers with three different idioms — routes via the ``get_db``
-dependency, one route via the raw engine, and services constructing their own
-``Session(engine)`` — which left the services untestable against an injected
-transaction.
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from itertools import batched
 
-Repositories take a ``Session``; deciding where that session comes from is the
-caller's job.
-"""
-
-import logging
-import os
-from datetime import UTC, datetime, timedelta
-
-from sqlalchemy.orm import Session
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Query, Session, load_only
 
 from fuin.server.database import App, AppWebhook, JobRecord
 
-log = logging.getLogger(__name__)
 
-
-def try_unlink(path: str | None) -> None:
-    """Delete a file if it is there, logging rather than raising on failure."""
-    if not path or not os.path.exists(path):
-        return
-    try:
-        os.unlink(path)
-    except OSError as e:
-        log.warning("could not delete %s: %s", path, e)
+class AppChangedError(Exception):
+    """Another request replaced the mapping or removed this app."""
 
 
 class AppRepository:
-    """Reads and writes for packed-app rows and their files."""
-
     def __init__(self, session: Session) -> None:
         self.session = session
 
     def get(self, app_id: str) -> App | None:
         return self.session.get(App, app_id)
 
-    def list_newest_first(self) -> list[App]:
-        return self.session.query(App).order_by(App.created_at.desc()).all()
+    def list_newest_first(
+        self, *, search: str = "", limit: int | None = None, offset: int = 0
+    ) -> tuple[list[App], int]:
+        """Return a stable page and the number of matches before pagination."""
+        query = self.session.query(App)
+        if term := search.strip():
+            query = query.filter(
+                or_(
+                    App.package_name.icontains(term, autoescape=True),
+                    App.app_id.icontains(term, autoescape=True),
+                    App.apk_signature.icontains(term, autoescape=True),
+                )
+            )
+        # SQLite timestamps can be identical for several uploads in one second.
+        page = query.order_by(App.created_at.desc(), App.app_id.desc())
+        if limit is None and offset == 0:
+            rows = page.all()
+            return rows, len(rows)
+        return page.offset(offset).limit(limit).all(), query.count()
 
     def add(self, app: App, webhook_urls: list[str] | None = None) -> App:
         """Insert an app and its webhook rows. Flushes to populate ``app_id``."""
@@ -51,22 +49,37 @@ class AppRepository:
             self.session.add(AppWebhook(app_id=app.app_id, url=url))
         return app
 
+    def older_than(self, cutoff: datetime) -> Sequence[App]:
+        # Cleanup only needs the primary key and paths, even for large analysis reports.
+        expired = (
+            select(App)
+            .where(App.created_at < cutoff)
+            .options(load_only(App.app_id, App.packed_apk_path, App.mapping_path))
+        )
+        return self.session.scalars(expired).all()
+
+    def _unchanged(self, app: App) -> Query[App]:
+        # Compare the old path as part of the write, so concurrent edits cannot
+        # silently overwrite a mapping or leave a newly uploaded file orphaned.
+        return self.session.query(App).filter(
+            App.app_id == app.app_id, App.mapping_path == app.mapping_path
+        )
+
     def set_mapping_path(self, app: App, path: str) -> None:
-        app.mapping_path = path
+        if not self._unchanged(app).update({App.mapping_path: path}):
+            raise AppChangedError
 
     def delete(self, app: App) -> None:
-        """Delete the row and the files it owns."""
-        try_unlink(app.packed_apk_path)
-        try_unlink(app.mapping_path)
-        self.session.delete(app)
+        if not self._unchanged(app).delete():
+            raise AppChangedError
 
-    def delete_older_than(self, days: int) -> int:
-        """Delete apps created more than ``days`` ago. Returns the row count."""
-        cutoff = datetime.now(UTC) - timedelta(days=days)
-        old = self.session.query(App).filter(App.created_at < cutoff).all()
-        for app in old:
-            self.delete(app)
-        return len(old)
+    def unreferenced_apks(self, paths: set[str]) -> set[str]:
+        """Packed files are named by digest and may be shared between rows."""
+        unused = paths.copy()
+        for batch in batched(paths, 500, strict=False):
+            used = select(App.packed_apk_path).where(App.packed_apk_path.in_(batch))
+            unused.difference_update(self.session.scalars(used))
+        return unused
 
 
 class JobRepository:
@@ -90,12 +103,8 @@ class JobRepository:
         for key, value in fields.items():
             setattr(record, key, value)
 
-    def delete_older_than(self, days: int) -> int:
-        cutoff = datetime.now(UTC) - timedelta(days=days)
-        old = self.session.query(JobRecord).filter(JobRecord.created_at < cutoff).all()
-        for record in old:
-            self.session.delete(record)
-        return len(old)
+    def delete_older_than(self, cutoff: datetime) -> int:
+        return self.session.query(JobRecord).filter(JobRecord.created_at < cutoff).delete()
 
     def fail_unfinished(self, reason: str) -> int:
         """Mark every still-running job as failed. Returns the row count.
