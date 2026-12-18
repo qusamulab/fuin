@@ -44,6 +44,20 @@ inputs:
     description: "Disable resource/asset encryption (true/false)"
     required: false
     default: "false"
+  release-check:
+    description: "Verify the packed APK and fail on release errors or warnings"
+    required: false
+    default: "false"
+  baseline-apk:
+    description: "Previous packed APK of the same package for release checks"
+    required: false
+  min-target-sdk:
+    description: "Minimum target API for release checks"
+    required: false
+  max-growth:
+    description: "Maximum APK size increase in percent"
+    required: false
+    default: "10"
   python-version:
     description: "Python version to use"
     required: false
@@ -105,3 +119,17 @@ runs:
         if [[ "$NO_RESOURCE_ENCRYPT" == true ]]; then args+=(--no-resource-encrypt); fi
         uv run --no-sync --python "$PYTHON_VERSION" --project "$GITHUB_ACTION_PATH" \
           fuin-pack "${args[@]}" -- "$INPUT_APK" "$OUTPUT_APK"
+
+    - name: Check release APK
+      if: inputs.release-check == 'true'
+      shell: bash
+      env:
+        OUTPUT_APK: ${{ inputs.output-apk }}
+        BASELINE_APK: ${{ inputs.baseline-apk }}
+        MIN_TARGET: ${{ inputs.min-target-sdk }}
+        MAX_GROWTH: ${{ inputs.max-growth }}
+      run: |
+        args=(check --strict "--max-growth=$MAX_GROWTH")
+        if [[ -n "$BASELINE_APK" ]]; then args+=("--baseline=$BASELINE_APK"); fi
+        if [[ -n "$MIN_TARGET" ]]; then args+=("--min-target-sdk=$MIN_TARGET"); fi
+        uv run --no-sync --project "$GITHUB_ACTION_PATH" fuin-pack "${args[@]}" -- "$OUTPUT_APK"

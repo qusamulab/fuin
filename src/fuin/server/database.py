@@ -44,8 +44,24 @@ class App(Base):
         passive_deletes=True,
     )
     jobs: Mapped[list[JobRecord]] = relationship(back_populates="app", passive_deletes=True)
+    annotation: Mapped[BuildAnnotation | None] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
 
     __table_args__ = (Index("ix_apps_created_at", "created_at"),)
+
+
+class BuildAnnotation(Base):
+    """User-editable fields live outside the original APK metadata."""
+
+    __tablename__ = "build_annotations"
+
+    app_id: Mapped[str] = mapped_column(
+        ForeignKey("apps.app_id", ondelete="CASCADE"), primary_key=True
+    )
+    tags: Mapped[str] = mapped_column(Text, default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    favorite: Mapped[bool] = mapped_column(default=False)
 
 
 class AppWebhook(Base):

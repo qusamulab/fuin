@@ -4,9 +4,11 @@ import asyncio
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 
+from fuin.config import get_settings
+from fuin.reporting.release import check_signature, release_check
 from fuin.server import pipeline
 from fuin.server.background import spawn
-from fuin.server.deps import Jobs, get_engine, verify_api_key
+from fuin.server.deps import Apps, Jobs, get_engine, verify_api_key
 from fuin.server.files import temporary_apk
 from fuin.server.jobs import create_job
 from fuin.server.schemas import JobAccepted
@@ -22,10 +24,12 @@ def _parse_exclusions(value: str) -> tuple[str, ...]:
 
 @router.post("/analyze")
 async def analyze_apk_targets(
+    apps: Apps,
     file: UploadFile = File(...),
     exclude_files: str = Form(default=""),
     encrypt_native: bool = Form(default=True),
     encrypt_assets: bool = Form(default=True),
+    check_release: bool = Form(default=False),
 ):
     apk_bytes = await read_apk_upload(file)
 
@@ -35,7 +39,23 @@ async def analyze_apk_targets(
         exclude_files=_parse_exclusions(exclude_files),
     )
     with temporary_apk(apk_bytes) as tmp_path:
-        return await asyncio.to_thread(pipeline.analyze_targets, tmp_path, options)
+        targets = await asyncio.to_thread(pipeline.analyze_targets, tmp_path, options)
+        if not check_release:
+            return targets
+        current = await asyncio.to_thread(pipeline.analyze_apk, tmp_path)
+        signature = await asyncio.to_thread(check_signature, tmp_path)
+        previous = await asyncio.to_thread(apps.latest, current["package_name"])
+        settings = get_settings()
+        report = release_check(
+            current,
+            signature,
+            previous.analysis if previous else None,
+            temporary_signing=not all(
+                (settings.keystore_path, settings.keystore_store_pass, settings.keystore_key_pass)
+            ),
+        )
+        report["base_id"] = previous.app_id if previous else None
+        return {**targets, "release": report}
 
 
 @router.post("/pack", response_model=JobAccepted)

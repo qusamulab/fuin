@@ -62,6 +62,7 @@ nav:
   - Getting started:
       - Installation: getting-started/installation.md
       - Quickstart: getting-started/quickstart.md
+      - 日本語ガイド: guide/ja.md
   - Guide:
       - Web UI: guide/web-ui.md
       - CLI: guide/cli.md

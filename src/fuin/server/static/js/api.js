@@ -25,3 +25,21 @@ export async function downloadFile(url, filename) {
     URL.revokeObjectURL(a.href);
   } catch (err) { alert("Download error: " + err.message); }
 }
+
+export async function request(url, options) {
+  const response = await apiFetch(url, options);
+  const data = await response.json();
+  if (!response.ok) {
+    const detail = data.detail;
+    throw new Error(Array.isArray(detail) ? detail[0].msg : detail || response.statusText);
+  }
+  return data;
+}
+
+export function sendJson(url, method, body) {
+  return request(url, { method, body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+}
+
+export function downloadApp(appId, pkg) {
+  return downloadFile(`/apps/${appId}/download`, `${pkg}_packed.apk`);
+}

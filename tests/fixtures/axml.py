@@ -27,6 +27,7 @@ def make_axml(
     *,
     min_sdk: int | None = None,
     target_sdk: int | None = None,
+    debuggable: bool | None = None,
 ) -> bytes:
     """
     Build a minimal valid binary AXML AndroidManifest with a single
@@ -55,6 +56,12 @@ def make_axml(
     if wants_uses_sdk:
         strings += ["uses-sdk", "minSdkVersion", "targetSdkVersion"]  # 8, 9, 10
         res_ids += [0, _RES_MIN_SDK, _RES_TARGET_SDK]
+
+    app_attrs = [(0, 4, 5, _TYPE_STRING, 5)]
+    if debuggable is not None:
+        app_attrs.append((0, len(strings), 0xFFFFFFFF, 0x12, 0xFFFFFFFF if debuggable else 0))
+        strings.append("debuggable")
+        res_ids.append(0x0101000F)
 
     # Build string pool
     string_blobs = [_encode_utf16(s) for s in strings]
@@ -129,13 +136,7 @@ def make_axml(
     )
     # <application android:name="com.example.MyApp">
     #   ns=pool[0]=ANDROID_NS idx, name_attr=pool[4]="name", value=pool[5]=app_class
-    app_start = start_elem(
-        0,
-        3,
-        [
-            (0, 4, 5, _TYPE_STRING, 5),  # android:name, value=pool[5]
-        ],
-    )
+    app_start = start_elem(0, 3, app_attrs)
     app_end = end_elem(0, 3)
     manifest_end = end_elem(0xFFFFFFFF, 6)
 

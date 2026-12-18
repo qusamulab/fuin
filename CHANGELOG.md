@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Compare builds, track storage, search tags and notes, and filter favorites
+  in the Web UI and API. Migration 0003 adds build annotations.
+- Review release checks on upload. Use `fuin-pack check` or opt in with
+  `release-check` in the GitHub Action to enforce checks on the signed output.
+- Restore crash reports with Android R8 Retrace and the stored mapping.
+  Send completion notices to Slack and Discord through incoming webhooks.
+
 - Search packed apps by package name, app ID or SHA-256 in the Web UI and
   `GET /apps`. The API accepts `q`, `limit` and `offset` and returns the matching
   count in `X-Total-Count`. Omitting all parameters still returns the full array.

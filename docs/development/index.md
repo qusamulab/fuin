@@ -65,13 +65,23 @@ importing `apk` from `axml`, the code probably belongs on the other side of that
 
 ### Web UI
 
-The web UI lives in `src/fuin/server/static/`. Keep page structure in `index.html`,
-styles in `styles.css`, and browser code in `js/`. `app.js` initializes the page;
-`analysis.js`, `pack.js`, `progress.js` and `apps.js` own their respective features.
-`app-card.js` renders the packed app details and mapping controls.
-`api.js` handles the API key and authenticated requests; `ui.js` shares formatting
-and metadata markup. Use DOM event listeners for both static and rendered buttons
-so feature functions can stay scoped to their modules.
+The browser entry point is `src/fuin/server/static/index.html`. The three
+stylesheets in `css/` correspond to the shared layout, pack form and build history.
+Register new stylesheets directly in the HTML so the asset tests can follow them.
+
+| Change | Where to start under `static/js/` |
+|---|---|
+| Initialization, authenticated requests, formatting | `app.js`, `api.js`, `ui.js` |
+| File selection and release checks | `pack/analysis.js` and `pack/checks.js` |
+| Job submission, progress and results | `pack/job.js` and `pack/progress.js` |
+| Search, paging, button events and card markup | `history/list.js` and `history/card.js` |
+| Favorites, notes and tags | `history/annotations.js` |
+| Comparing builds and storage usage | `history/comparison.js` and `history/storage.js` |
+| Mapping uploads and crash reports | `history/mapping.js` |
+
+Keep HTTP routes in `routers/`, database queries in `repositories.py` and
+multi-step updates in `services/`. Release checks in `reporting/release.py`
+are shared between the CLI and the server and must work without server extras.
 
 The server serves native ES modules directly. There is no frontend build step or
 JavaScript dependency install. After changing the UI, check the browser flow from
@@ -81,9 +91,9 @@ check that they are served with the correct content types.
 
 ### Refreshing the demo recording
 
-`docs/demo.gif` is a recording of actual browser interactions, shared by the
-README, documentation home page and Web UI guide. Keep the logo unchanged when
-refreshing the demo. Use a generated sample APK and an isolated server database,
+`docs/images/` contains current screenshots for the README, documentation home
+page and user guides. `docs/demo.gif` is a recording of the earlier interface.
+Keep the logo unchanged when refreshing the demo. Use a generated sample APK and an isolated server database,
 then record upload, target selection, packing, download and mapping upload.
 
 Capture consecutive PNG frames during the interaction. Save their timestamps in
@@ -119,6 +129,7 @@ tests/
 ├── conftest.py          # fixtures only
 ├── test_analysis.py     # selection and uncompressed coverage
 ├── test_cli.py          # CLI preview versus actual packed entries
+├── test_release.py      # comparison, release policies and exit codes
 ├── test_apk.py          # injection + alignment, including the pure-Python aligner
 ├── test_axml_malformed.py  # untrusted-manifest handling
 ├── test_crypto.py
@@ -129,6 +140,7 @@ tests/
 └── server/
     ├── conftest.py      # isolated storage, public and authenticated clients
     ├── test_apps.py     # app search and pagination
+    ├── test_builds.py   # annotations, storage, comparisons and Retrace
     ├── test_app_files.py # mapping replacement, deletion and retention
     ├── test_jobs.py     # SSE subscribers, reconnect and disconnect
     ├── test_job_status.py # REST status and recovery after restart

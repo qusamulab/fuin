@@ -11,7 +11,11 @@ libraries and assets are encrypted with AES-256-GCM; a small stub decrypts them 
 memory at launch. Anti-tamper, root detection and emulator blocking raise the bar
 against runtime instrumentation.
 
-No source changes. No network at runtime. Works fully offline.
+The app needs no network connection to fuin at runtime. Use the server to compare
+builds and restore crash reports, or run release checks directly in CI.
+
+[日本語で使い方を読む](guide/ja.md){ .md-button }
+[Check a release](guide/cli.md#check){ .md-button }
 
 <div class="grid cards" markdown>
 
@@ -35,11 +39,13 @@ No source changes. No network at runtime. Works fully offline.
 
 ---
 
-## Demo
+## Build history
 
-![Recorded Web UI workflow: upload, select encryption targets, pack, download and upload mappings](demo.gif)
+![APK upload and build history with sample data](images/dashboard.png)
 
-Recorded with a generated sample APK in the bundled Web UI.
+Find builds by package, ID, SHA-256, tag or note. [Compare versions](guide/web-ui.md#compare-two-builds)
+to see new permissions and size changes. After release, use the stored mapping
+to [restore stack traces](guide/web-ui.md#restore-a-stack-trace).
 
 ---
 

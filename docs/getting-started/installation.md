@@ -6,8 +6,7 @@ CLI users are not made to install FastAPI, SQLAlchemy and friends.
 
 === "Docker (recommended)"
 
-    Runs the server with the Android build-tools already inside the image — nothing
-    to install on the host.
+    The image includes Java, apksigner, R8 Retrace and the prebuilt stub DEX.
 
     ```bash
     git clone https://github.com/qusamulab/fuin.git && cd fuin
@@ -19,13 +18,16 @@ CLI users are not made to install FastAPI, SQLAlchemy and friends.
 
     !!! note "First build is slow"
 
-        The initial build downloads Android build-tools and compiles the stub DEX.
-        Later starts are instant, and packed APKs persist in a named Docker volume.
+        The first build downloads the runtime dependencies. The named Docker
+        volume stores builds and mappings across restarts. The container runs
+        database migrations on startup.
 
 === "pip / uv (packer only)"
 
+    From the root of the cloned repository, run
+
     ```bash
-    uv tool install fuin          # or: pipx install fuin
+    uv tool install .
     fuin-pack pack in.apk out.apk
     ```
 
@@ -33,16 +35,14 @@ CLI users are not made to install FastAPI, SQLAlchemy and friends.
     The pre-built stub DEX ships inside the wheel, so packing works without an
     Android SDK.
 
-    !!! info "Not yet on PyPI"
-
-        fuin is not published to PyPI yet. Until it is, install from a checkout:
-        `uv tool install .`
-
 === "pip / uv (with the server)"
 
+    From the root of the cloned repository, run
+
     ```bash
-    uv tool install 'fuin[server]'
-    FUIN_API_KEY=... fuin-server
+    uv tool install '.[server]'
+    mkdir -p data
+    FUIN_API_KEY=your-private-key fuin-server
     ```
 
     The `server` extra adds FastAPI, uvicorn, SQLAlchemy, Alembic, pydantic,
@@ -56,7 +56,8 @@ CLI users are not made to install FastAPI, SQLAlchemy and friends.
 |---|---|
 | **Python** | 3.15 or newer |
 | **Android build-tools** | Optional. Used for `zipalign` and `apksigner` when present; fuin falls back to a pure-Python implementation of both. |
-| **JDK 17** | Only needed to rebuild the stub DEX from source. |
+| **Java 17 or later** | Runs apksigner and R8 Retrace. A JDK is needed to rebuild the stub. |
+| **Android SDK Command-line Tools** | Provides `retrace`. Alternatively set `FUIN_R8_JAR` to a standalone R8 jar. |
 
 fuin discovers build-tools from `PATH`, then from `$ANDROID_HOME/build-tools/<latest>`.
 No `PATH` changes are needed if you install the SDK in the usual place.
@@ -86,8 +87,8 @@ For working on fuin itself, or running the server without Docker.
     unzip -q /tmp/bt.zip -d /tmp/bt
     mv /tmp/bt/android-14 ~/android-sdk/build-tools/34.0.0
 
-    # Build the stub DEX (one-time; a pre-built one is committed)
-    cd jvm/stub && ./gradlew :app:assembleRelease && cd ../..
+    export ANDROID_HOME="$HOME/android-sdk"
+    mkdir -p data
 
     # Install everything, including the server extra
     uv sync --all-extras
@@ -106,7 +107,8 @@ For working on fuin itself, or running the server without Docker.
     unzip -q /tmp/bt.zip -d /tmp/bt
     mv /tmp/bt/android-14 ~/android-sdk/build-tools/34.0.0
 
-    cd jvm/stub && ./gradlew :app:assembleRelease && cd ../..
+    export ANDROID_HOME="$HOME/android-sdk"
+    mkdir -p data
 
     uv sync --all-extras
     cp .env.example .env

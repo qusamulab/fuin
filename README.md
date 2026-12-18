@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/logo.png" alt="fuin logo" width="600">
+<img src="docs/logo.png" alt="fuin logo" width="360">
 
 **Android APK Packer — protect bytecode, block cheating, resist reverse engineering**
 
@@ -11,6 +11,7 @@
 
 **[📖 Documentation](https://qusamulab.github.io/fuin)** ·
 [Quickstart](https://qusamulab.github.io/fuin/getting-started/quickstart/) ·
+[日本語ガイド](docs/guide/ja.md) ·
 [Configuration](https://qusamulab.github.io/fuin/reference/configuration/) ·
 [Threat model](https://qusamulab.github.io/fuin/security/threat-model/)
 
@@ -23,10 +24,17 @@ libraries (`.so`) and assets are encrypted with AES-256-GCM; a small stub decryp
 them in memory at launch. Anti-tamper, root detection and emulator blocking raise the
 bar against runtime instrumentation tools like Frida and Xposed.
 
-Works with Unity, Flutter and standard Android apps. No source changes. No network at
-runtime. Fully offline.
+Works with Unity, Flutter and standard Android apps. The packaged app needs no
+network connection to fuin. The optional server keeps a searchable build history.
 
-![Recorded Web UI workflow: upload, select encryption targets, pack, download and upload mappings](docs/demo.gif)
+![Web UI showing APK upload, storage, tags and favorites with sample builds](docs/images/dashboard.png)
+
+| Task | Where to start |
+|---|---|
+| Review changes in permissions, SDK levels and size | [Compare two builds](docs/guide/web-ui.md#compare-two-builds) |
+| Check the signed artifact before publishing | [CLI checks](docs/guide/cli.md#check) · [GitHub Action](docs/guide/github-actions.md) |
+| Restore a crash report with the matching mapping | [R8 Retrace](docs/guide/web-ui.md#restore-a-stack-trace) |
+| Send a completion notice to Slack or Discord | [Webhooks](docs/guide/rest-api.md#webhooks) |
 
 ## Quick start
 
@@ -36,12 +44,14 @@ cp .env.example .env          # set FUIN_API_KEY to any secret string
 docker compose up --build
 ```
 
-Open <http://localhost:8000>, drag and drop your APK, done.
+Open <http://localhost:8000>, save the same API key, choose an APK, review the
+checks and click **Pack APK**. Without release credentials the server signs with
+a temporary debug key.
 
-Or from the command line:
+For a local CLI run from the checkout with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-fuin-pack pack MyApp.apk MyApp-protected.apk --report
+uv run fuin-pack pack MyApp.apk MyApp-protected.apk --report
 ```
 
 → **[Full quickstart](https://qusamulab.github.io/fuin/getting-started/quickstart/)**

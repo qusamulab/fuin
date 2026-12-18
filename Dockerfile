@@ -6,6 +6,13 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 WORKDIR /app
 
+# Use the official R8 Retrace implementation for local crash reports.
+RUN apt-get update && apt-get install -y --no-install-recommends default-jre-headless apksigner \
+    && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:e4f2d1af4adb39f0f67b4a501a08a93354c2b4f3a116ee4d0813cc87f2db7e51 \
+    --chmod=0444 https://dl.google.com/dl/android/maven2/com/android/tools/r8/9.3.16/r8-9.3.16.jar /opt/r8.jar
+ENV FUIN_R8_JAR=/opt/r8.jar
+
 # Dependencies first, in their own layer, so source edits don't re-resolve them.
 COPY pyproject.toml uv.lock README.md LICENSE ./
 RUN uv sync --frozen --no-dev --extra server --no-install-project

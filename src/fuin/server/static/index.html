@@ -4,71 +4,85 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>fuin — Android DEX Packer</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/css/base.css" />
+  <link rel="stylesheet" href="/static/css/pack.css" />
+  <link rel="stylesheet" href="/static/css/history.css" />
 </head>
 <body>
-<div class="container">
-
-  <header>
-    <img src="/static/logo.png" alt="fuin" style="width:100%;max-width:800px;margin-bottom:12px;display:block;" />
-    <p>Upload an APK. Select what to encrypt. Get a protected APK back.</p>
-  </header>
-
-  <!-- API Key -->
-  <div class="api-key-row">
-    <input id="api-key" aria-label="API key" type="password" placeholder="X-API-Key" autocomplete="off" />
-    <button id="save-key-btn">Save</button>
+<header>
+  <div class="container topbar">
+    <div class="brand"><img src="/static/logo.png" alt="fuin" /></div>
+    <form class="api-key-row" id="key-form">
+      <span id="connection" role="status">API key required</span>
+      <input id="api-key" aria-label="API key" type="password" placeholder="Enter API key" autocomplete="off" />
+      <button type="submit" id="save-key-btn">Save</button>
+    </form>
   </div>
+</header>
+<main class="container workspace">
+  <section class="packer" aria-labelledby="pack-heading">
+    <div class="apps-heading">
+      <h1 id="pack-heading">Pack an APK</h1>
+      <a class="jump" href="#apps-heading">Packed apps ↓</a>
+    </div>
+    <div class="pack-content">
 
-  <!-- Drop zone -->
-  <div class="dropzone" id="dropzone">
-    <input type="file" id="file-input" accept=".apk" />
-    <div class="dropzone-icon">📦</div>
-    <p><strong>Drop your APK here</strong><br/>or click to browse</p>
-  </div>
+      <!-- Drop zone -->
+      <div class="dropzone" id="dropzone">
+        <input type="file" id="file-input" accept=".apk" aria-label="Choose an APK" />
+        <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 14 24 4l19 10-19 10zM5 14v21l19 10 7-4M24 24v21M43 14v9M15 9l19 10v6"/>
+          <path d="M38 44V29m-6 6 6-6 6 6"/>
+        </svg>
+        <p><strong>Drop an APK here</strong>or <span>choose a file</span> to upload</p>
+      </div>
+      <p role="alert" id="upload-error"></p>
 
-  <!-- Analyze section (file selection) -->
-  <div id="analyze-section">
-    <div class="analyze-card">
-      <h3>Encryption Targets</h3>
-      <div id="analyze-content">
-        <div class="analyze-loading">Analyzing APK...</div>
+      <!-- Analyze section (file selection) -->
+      <div id="analyze-section">
+        <div class="analyze-card">
+          <div id="analyze-content">
+            <div class="analyze-loading">Analyzing APK...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Options -->
+      <details class="pack-options">
+        <summary>Application class &amp; notifications</summary>
+        <div class="options-grid">
+          <div class="option-row">
+            <label for="app-class">Application class (optional)</label>
+            <input id="app-class" type="text" placeholder="com.example.MyApp (auto-detected)" />
+          </div>
+          <div class="option-row">
+            <label for="webhook-url">Completion webhooks (optional)</label>
+            <input id="webhook-url" type="password" autocomplete="off" placeholder="Slack, Discord or custom URLs" />
+            <small class="hint">Separate multiple webhook URLs with commas.</small>
+          </div>
+        </div>
+      </details>
+
+      <button class="pack-btn" id="pack-btn" disabled>Pack APK</button>
+
+      <!-- Progress -->
+      <div id="progress-section">
+        <div class="progress-label" role="status">
+          <span class="step-name" id="step-label">Preparing…</span>
+          <span class="pct" id="pct-label">0%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <details><summary>Processing steps</summary><div class="steps" id="steps-list"></div></details>
+      </div>
+
+      <!-- Result -->
+      <div id="result-section">
+        <div class="result-card" id="result-card" role="status"></div>
       </div>
     </div>
-  </div>
-
-  <!-- Options -->
-  <div class="options-grid">
-    <div class="option-row">
-      <label>Application class (optional)</label>
-      <input id="app-class" type="text" placeholder="com.example.MyApp (auto-detected)" />
-    </div>
-    <div class="option-row">
-      <label>Webhook URL (optional)</label>
-      <input id="webhook-url" type="url" placeholder="https://hooks.example.com/notify" />
-    </div>
-  </div>
-
-  <button class="pack-btn" id="pack-btn" disabled>Pack APK</button>
-
-  <!-- Progress -->
-  <div id="progress-section">
-    <div class="progress-label">
-      <span class="step-name" id="step-label">Preparing…</span>
-      <span class="pct" id="pct-label">0%</span>
-    </div>
-    <div class="progress-track">
-      <div class="progress-fill" id="progress-fill"></div>
-    </div>
-    <div class="steps" id="steps-list"></div>
-  </div>
-
-  <!-- Result -->
-  <div id="result-section">
-    <div class="result-card" id="result-card"></div>
-  </div>
-
-  <hr class="divider" />
+  </section>
 
   <!-- Apps list -->
   <section id="apps-section" aria-labelledby="apps-heading">
@@ -81,24 +95,35 @@
         Refresh
       </button>
     </div>
+    <div id="storage" hidden></div>
     <div class="apps-toolbar">
       <label class="apps-search">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
         </svg>
         <input id="apps-search" type="search" maxlength="256" autocomplete="off"
-          aria-label="Search by package, app ID or SHA-256" placeholder="Search by package, app ID or SHA-256" />
+          aria-label="Search by package, app ID, SHA-256, tag or note" placeholder="Package, ID, SHA-256, tag or note" />
       </label>
+      <label class="favorites"><input id="favorites" type="checkbox" /> Favorites</label>
+    </div>
+    <section id="compare-panel" aria-label="Build comparison" hidden>
+      <div class="panel-title">
+        <h3>Compare builds</h3>
+        <button id="clear-compare" class="btn-sm">Clear</button>
+      </div>
+      <div id="comparison" aria-live="polite"></div>
+    </section>
+    <div class="apps-list" id="apps-list"></div>
+    <div class="pages-row">
       <span id="apps-count" role="status"></span>
       <nav id="apps-pages" aria-label="Packed apps pages" hidden>
         <button class="btn-sm" id="apps-prev" disabled>Previous</button>
         <button class="btn-sm" id="apps-next" disabled>Next</button>
       </nav>
     </div>
-    <div class="apps-list" id="apps-list"></div>
   </section>
 
-</div>
+</main>
 
 <script type="module" src="/static/js/app.js"></script>
 </body>

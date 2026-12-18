@@ -134,9 +134,33 @@ gives the number of matches across all pages, even if this page is empty.
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `q` | Case-insensitive substring of the package name, app ID or packed APK SHA-256. Up to 256 characters. `%` and `_` match literally. | All builds |
+| `q` | Case-insensitive substring of the package name, app ID, tag, note or packed APK SHA-256. Up to 256 characters. `%` and `_` match literally. | All builds |
+| `favorites` | Set to `true` to return only starred builds. | `false` |
 | `limit` | Maximum number of results, from 1 to 100 | All matches |
 | `offset` | Number of matching rows to skip, from 0 to 2,147,483,647 | 0 |
+
+## Build history
+
+```bash
+curl -X PATCH "http://localhost:8000/apps/$APP_ID" \
+  -H "X-API-Key: $FUIN_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"tags":["release","QA"],"note":"Store candidate","favorite":true}'
+
+curl "http://localhost:8000/apps/$APP_ID/compare?base_id=$OLD_ID" -H "X-API-Key: $FUIN_API_KEY"
+curl http://localhost:8000/apps/storage -H "X-API-Key: $FUIN_API_KEY"
+```
+
+PATCH returns the updated build. Omitted fields are preserved. Tags are trimmed
+and deduplicated. Submit up to 20 tags of 1–40 characters each without commas
+or newlines, and a note of up to 2,000 characters. Use `[]` or `""` to clear.
+
+Comparison accepts two distinct builds of one known package. It returns
+`fields` with `before` and `after` values from the original inputs,
+`size_delta_bytes`, `size_delta_percent`, and `permissions.added` and
+`permissions.removed`. Unavailable comparisons are null.
+
+Storage returns `builds`, `cleanup_days`, `total_bytes` and an object for each
+of `apks` and `mappings` with `files`, `bytes` and `missing`. Paths are deduplicated.
 
 ## ProGuard mapping
 
@@ -155,6 +179,15 @@ curl -OJ "http://localhost:8000/apps/$APP_ID/mapping" -H "X-API-Key: $FUIN_API_K
 Uploading a new mapping replaces the previous one after the database write succeeds.
 If another request changes the mapping or deletes the app during an upload or
 deletion, the server returns `409`. Refresh the list before retrying.
+
+Send up to 65,536 characters for local R8 Retrace. The result contains
+`stack_trace` and is served with `Cache-Control: no-store`.
+
+```bash
+curl -X POST "http://localhost:8000/apps/$APP_ID/retrace" \
+  -H "X-API-Key: $FUIN_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"stack_trace":"    at a.b(SourceFile:2)"}'
+```
 
 ## Delete
 
@@ -176,6 +209,11 @@ curl -sX POST http://localhost:8000/analyze \
 ```
 
 Same data as [`fuin-pack analyze`](cli.md#analyze). Nothing is stored.
+
+Add `-F check_release=true` to include a `release` object with `checks`,
+`warnings` and `errors` counts and the latest matching `base_id`, if available.
+The Web UI requests this automatically. Each check has a name, message and
+status of `pass`, `warning`, `error` or `skipped`.
 
 The optional form fields `encrypt_native`, `encrypt_assets` and `exclude_files`
 have the same defaults and selection rules as `POST /pack`:
@@ -204,7 +242,11 @@ completion:
 { "event": "pack.done", "result": { "app_id": "...", "package_name": "..." } }
 ```
 
-Delivery is fire-and-forget: failures are logged, not retried.
+Slack incoming webhook URLs and Discord webhook URLs receive their native
+message format with the package name and build ID. Use HTTPS for these
+destinations. Their URLs contain credentials and are excluded from new database
+records. Other URLs receive the JSON event above. Delivery failures are logged
+without retrying.
 
 ---
 

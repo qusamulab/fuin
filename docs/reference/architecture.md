@@ -140,6 +140,7 @@ fuin/
 │   │   └── resources.py       #   asset encryption
 │   ├── reporting/
 │   │   ├── analyze.py         #   encryptable-target preview
+│   │   ├── release.py         #   release checks and input build comparisons
 │   │   └── report.py          #   pack diff report
 │   ├── assets/stub.dex        # pre-built stub, ships in the wheel
 │   └── server/                # FastAPI service — `fuin[server]`
@@ -155,19 +156,21 @@ fuin/
 │       ├── files.py           # temporary files and file cleanup
 │       ├── uploads.py         # HTTP upload validation and size limits
 │       ├── routers/           # HTTP routes by resource
-│       ├── services/          # app storage, pack, cleanup, webhook
+│       │   ├── apps.py        # history, metadata, comparison and storage
+│       │   ├── app_files.py   # downloads, mappings and Retrace
+│       │   ├── pack.py        # upload, preview and job submission
+│       │   ├── jobs.py        # job status and streaming
+│       │   └── ui.py          # web UI entry point
+│       ├── services/          # storage, pack jobs, cleanup, notifications and Retrace
 │       └── static/            # web UI, served without a frontend build step
 │           ├── index.html     # page structure
-│           ├── styles.css     # visual styles
-│           └── js/           # native JavaScript modules
-│               ├── app.js       # initialization and page events
-│               ├── api.js       # API key, authenticated requests, downloads
-│               ├── analysis.js  # APK selection and encryption targets
-│               ├── pack.js      # pack submission, SSE, result display
-│               ├── progress.js  # progress bar and stages
-│               ├── apps.js      # app search, navigation and actions
-│               ├── app-card.js  # packed app and mapping details
-│               └── ui.js        # shared formatting and metadata rendering
+│           ├── css/           # base.css, pack.css, history.css
+│           └── js/
+│               ├── app.js     # initialization and page events
+│               ├── api.js     # API key, authenticated requests, downloads
+│               ├── ui.js      # shared formatting and accessible markup
+│               ├── pack/      # selection, release checks, progress and results
+│               └── history/   # list, cards, storage, comparisons, annotations and mapping
 ├── jvm/
 │   ├── stub/                  # Android stub (Kotlin, minSdk 24)
 │   │   └── app/src/main/java/com/fuin/stub/

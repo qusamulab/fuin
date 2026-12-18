@@ -8,11 +8,13 @@ import logging
 
 from fuin.axml import reader as axml_mod
 from fuin.axml.constants import (
+    RES_DEBUGGABLE,
     RES_MIN_SDK,
     RES_NAME,
     RES_TARGET_SDK,
     RES_VERSION_CODE,
     RES_VERSION_NAME,
+    TYPE_INT_BOOLEAN,
     TYPE_STRING,
 )
 
@@ -31,6 +33,7 @@ def empty_manifest_info() -> dict:
         "version_name": None,
         "min_sdk": None,
         "target_sdk": None,
+        "debuggable": None,
         "permissions": [],
         "activities": 0,
         "services": 0,
@@ -95,7 +98,15 @@ def parse_manifest(axml: bytes) -> dict:
         elif elem_name == "uses-sdk":
             result["min_sdk"] = _int_val(RES_MIN_SDK)
             result["target_sdk"] = _int_val(RES_TARGET_SDK)
-        elif elem_name == "uses-permission":
+        elif elem_name == "application":
+            # Android defaults to false. An unresolved resource is unknown.
+            result["debuggable"] = False
+            for attr in elem.attributes:
+                if pool.res_id(attr.name_index) == RES_DEBUGGABLE:
+                    result["debuggable"] = (
+                        bool(attr.value_data) if attr.value_type == TYPE_INT_BOOLEAN else None
+                    )
+        elif elem_name in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
             perm = _str_val(RES_NAME) or _named_val("name")
             if perm:
                 result["permissions"].append(perm)

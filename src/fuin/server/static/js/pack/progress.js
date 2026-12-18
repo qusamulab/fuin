@@ -1,4 +1,4 @@
-import { escHtml } from "./ui.js";
+import { escHtml } from "../ui.js";
 
 const STEPS = [
   { id: "loading_stub",       label: "Loading stub DEX" },
