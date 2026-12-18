@@ -45,7 +45,7 @@ build-backend = "hatchling.build"
 dev = [
     "pre-commit>=4.6.2",
     "ruff>=0.17.6",
-    "pytest>=9.1.1",
+    "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.0.0",
     "mypy>=2.4.1",
@@ -58,6 +58,7 @@ dev = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
 # The suite is warning-clean; keep it that way.
