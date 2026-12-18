@@ -4,10 +4,10 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from itertools import batched
 
-from sqlalchemy import or_, select
-from sqlalchemy.orm import Query, Session, load_only
+from sqlalchemy import Result, or_, select
+from sqlalchemy.orm import Query, Session, contains_eager, load_only
 
-from fuin.server.database import App, AppWebhook, JobRecord
+from fuin.server.database import App, AppWebhook, BuildAnnotation, JobRecord
 
 
 class AppChangedError(Exception):
@@ -22,16 +22,29 @@ class AppRepository:
         return self.session.get(App, app_id)
 
     def list_newest_first(
-        self, *, search: str = "", limit: int | None = None, offset: int = 0
+        self,
+        *,
+        search: str = "",
+        limit: int | None = None,
+        offset: int = 0,
+        favorites: bool = False,
     ) -> tuple[list[App], int]:
         """Return a stable page and the number of matches before pagination."""
-        query = self.session.query(App)
+        query = (
+            self.session.query(App)
+            .outerjoin(App.annotation)
+            .options(contains_eager(App.annotation))
+        )
+        if favorites:
+            query = query.filter(BuildAnnotation.favorite.is_(True))
         if term := search.strip():
             query = query.filter(
                 or_(
                     App.package_name.icontains(term, autoescape=True),
                     App.app_id.icontains(term, autoescape=True),
                     App.apk_signature.icontains(term, autoescape=True),
+                    BuildAnnotation.tags.icontains(term, autoescape=True),
+                    BuildAnnotation.note.icontains(term, autoescape=True),
                 )
             )
         # SQLite timestamps can be identical for several uploads in one second.
@@ -41,6 +54,16 @@ class AppRepository:
             return rows, len(rows)
         return page.offset(offset).limit(limit).all(), query.count()
 
+    def latest(self, package: str) -> App | None:
+        if not package or package == "unknown":
+            return None
+        return (
+            self.session.query(App)
+            .filter(App.package_name == package)
+            .order_by(App.created_at.desc(), App.app_id.desc())
+            .first()
+        )
+
     def add(self, app: App, webhook_urls: list[str] | None = None) -> App:
         """Insert an app and its webhook rows. Flushes to populate ``app_id``."""
         self.session.add(app)
@@ -48,6 +71,10 @@ class AppRepository:
         for url in webhook_urls or []:
             self.session.add(AppWebhook(app_id=app.app_id, url=url))
         return app
+
+    def storage_paths(self) -> Result[str | None, str | None]:
+        """Read paths without materializing the analysis for every build."""
+        return self.session.execute(select(App.packed_apk_path, App.mapping_path))
 
     def older_than(self, cutoff: datetime) -> Sequence[App]:
         # Cleanup only needs the primary key and paths, even for large analysis reports.

@@ -68,3 +68,50 @@ def test_parse_urls_drops_unsafe_targets_and_keeps_order():
 
 def test_parse_urls_handles_empty_sources():
     assert parse_urls("", "") == []
+
+
+async def test_chat_notifications_keep_tokens_out_of_logs_and_limit_payload(monkeypatch, caplog):
+    import json
+    import logging
+
+    import httpx
+
+    from fuin.server.services import webhook_service
+
+    caplog.set_level(logging.INFO)
+    sent = []
+
+    def capture(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(400)
+
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(capture))
+    payload = {
+        "event": "pack.done",
+        "result": {
+            "package_name": "com.example.<@everyone>",
+            "app_id": "abc",
+            "report": {"private": "detail"},
+        },
+    }
+    for url in (
+        "https://hooks.slack.com/services/T/B/secret-token",
+        "https://discord.com/api/v10/webhooks/42/secret-token",
+        "https://example.com/custom",
+    ):
+        await webhook_service._post(url, payload)
+    slack, discord, custom = sent
+    assert "secret-token" not in caplog.text
+    assert "400" in caplog.text
+    assert "abc" in slack["text"]
+    assert "@" not in slack["text"]
+    assert slack["mrkdwn"] is False
+    assert discord["allowed_mentions"] == {"parse": []}
+    assert discord["content"] == slack["text"]
+    assert "detail" not in discord["content"]
+    assert custom == payload
+
+
+def test_chat_targets_must_use_https_and_malformed_urls_are_skipped(monkeypatch):
+    monkeypatch.setenv("FUIN_WEBHOOK_ALLOW_HTTP", "true")
+    assert parse_urls("http://hooks.slack.com/services/T/B/example,https://[bad") == []

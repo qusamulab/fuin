@@ -8,6 +8,10 @@ Routes live in :mod:`fuin.server.routers`:
   GET    /jobs/{job_id}/stream          — SSE progress stream
   GET    /jobs/{job_id}                 — Poll job status
   GET    /apps                          — List packed apps
+  GET    /apps/storage                  — Tracked APK and mapping usage
+  PATCH  /apps/{app_id}                 — Edit build tags, note and favorite
+  GET    /apps/{app_id}/compare         — Compare two APK snapshots
+  POST   /apps/{app_id}/retrace         — Restore a stack trace with the build's mapping
   GET    /apps/{app_id}/download        — Download packed APK
   GET    /apps/{app_id}/mapping         — Download ProGuard mapping
   POST   /apps/{app_id}/mapping/upload  — Upload ProGuard mapping
@@ -22,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 
 from fuin.server.config import validate_server_config
 from fuin.server.deps import get_engine
-from fuin.server.routers import apps, jobs, pack, ui
+from fuin.server.routers import app_files, apps, jobs, pack, ui
 from fuin.server.routers.ui import STATIC_DIR
 from fuin.server.services.cleanup_service import cleanup_old_records, fail_stranded_jobs
 
@@ -60,6 +64,7 @@ app.include_router(ui.router)
 app.include_router(pack.router)
 app.include_router(jobs.router)
 app.include_router(apps.router)
+app.include_router(app_files.router)
 
 
 def run() -> None:

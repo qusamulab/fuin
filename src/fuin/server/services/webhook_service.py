@@ -6,9 +6,11 @@ point fuin at ``http://169.254.169.254/`` or any host inside the deployment
 network and have the pack result POSTed there.
 """
 
+import asyncio
 import ipaddress
 import logging
 import os
+import re
 import socket
 from collections.abc import Iterable
 from urllib.parse import urlsplit
@@ -63,14 +65,50 @@ def _resolves_to_a_public_address(host: str) -> bool:
 
 def is_safe_url(url: str) -> bool:
     """Whether ``url`` is a webhook target fuin is willing to call."""
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        parsed = httpx.URL(url)
+    except ValueError, httpx.InvalidURL:
+        return False
     allowed = _ALLOWED_SCHEMES | ({"http"} if _plain_http_allowed() else frozenset())
     if parts.scheme not in allowed:
-        log.warning("refusing webhook to %s: scheme %r not allowed", url, parts.scheme)
+        log.warning("refusing webhook: scheme %r not allowed", parts.scheme)
         return False
-    if not parts.hostname:
+    if not parts.hostname or parts.username is not None or parsed.host != parts.hostname:
+        return False
+    if chat_provider(url) and parts.scheme != "https":
         return False
     return _resolves_to_a_public_address(parts.hostname)
+
+
+def chat_provider(url: str) -> str | None:
+    """Only recognize exact incoming webhook hosts and paths."""
+    parts = urlsplit(url)
+    if parts.hostname in {"hooks.slack.com", "hooks.slack-gov.com"} and parts.path.startswith(
+        "/services/"
+    ):
+        return "slack"
+    if parts.hostname in {
+        "discord.com",
+        "discordapp.com",
+        "canary.discord.com",
+        "ptb.discord.com",
+    } and re.match(r"^/api/(?:v\d+/)?webhooks/", parts.path):
+        return "discord"
+    return None
+
+
+def notification(url: str, payload: dict) -> dict:
+    provider = chat_provider(url)
+    if not provider:
+        return payload
+    result = payload["result"]
+    # Manifest text is supplied by the uploader. Keep it out of mention/link markup.
+    package = re.sub(r"[^a-zA-Z0-9._-]", "_", result["package_name"])[:255]
+    message = f"fuin · Pack complete\n{package}\nBuild {result['app_id']}"
+    if provider == "slack":
+        return {"text": message, "mrkdwn": False, "unfurl_links": False}
+    return {"content": message, "allowed_mentions": {"parse": []}}
 
 
 def parse_urls(*sources: str) -> list[str]:
@@ -93,10 +131,16 @@ def parse_urls(*sources: str) -> list[str]:
 
 async def _post(url: str, payload: dict, *, timeout: float = 10.0) -> None:
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-            await client.post(url, json=payload)
-    except httpx.HTTPError as e:
-        log.warning("webhook POST to %s failed: %s", url, e)
+        # The high-level client logs request URLs at INFO, including webhook tokens.
+        # A single transport request also never follows redirects.
+        async with asyncio.timeout(timeout), httpx.AsyncHTTPTransport() as transport:
+            request = httpx.Request("POST", url, json=notification(url, payload))
+            response = await transport.handle_async_request(request)
+            await response.aclose()
+            if not response.is_success:
+                log.warning("webhook delivery returned HTTP %d", response.status_code)
+    except (httpx.HTTPError, TimeoutError, OSError) as exc:
+        log.warning("webhook delivery failed (%s)", type(exc).__name__)
 
 
 def fire(urls: Iterable[str], payload: dict) -> None:

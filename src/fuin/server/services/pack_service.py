@@ -99,8 +99,8 @@ async def run_pack_job(
                 run_pipeline, tmp_path, progress=_on_progress, options=options
             )
 
-            webhook_urls = webhook_service.parse_urls(
-                webhook_url, get_server_settings().webhook_url
+            webhook_urls = await asyncio.to_thread(
+                webhook_service.parse_urls, webhook_url, get_server_settings().webhook_url
             )
             entry = await asyncio.to_thread(
                 _save_app,
@@ -108,7 +108,10 @@ async def run_pack_job(
                 analysis=analysis,
                 apk_sig=packed.sha256,
                 packed_path=packed.path,
-                webhook_urls=webhook_urls,
+                # Slack and Discord URLs contain credentials. Never persist them.
+                webhook_urls=[
+                    url for url in webhook_urls if not webhook_service.chat_provider(url)
+                ],
             )
 
             result: dict[str, Any] = PackedApp(

@@ -234,3 +234,39 @@ def _await_terminal(client, job_id: str, timeout: float = 60.0) -> dict:
             return payload
         time.sleep(0.02)
     raise AssertionError(f"job {job_id} never finished: {payload}")
+
+
+def test_chat_webhooks_are_delivered_but_not_stored(client, monkeypatch):
+    from threading import Event
+
+    from sqlalchemy.orm import Session
+
+    from fuin.server.database import AppWebhook
+    from fuin.server.deps import get_engine
+    from fuin.server.services import webhook_service
+
+    generic = "https://example.com/pack"
+    slack = "https://hooks.slack.com/services/T/B/test-token"
+    discord = "https://discord.com/api/webhooks/42/test-token"
+    fired = Event()
+    delivered = []
+
+    def notify(urls, payload):
+        delivered.extend(urls)
+        fired.set()
+
+    monkeypatch.setattr(webhook_service, "_resolves_to_a_public_address", lambda host: True)
+    monkeypatch.setattr(webhook_service, "fire", notify)
+    monkeypatch.setenv("FUIN_WEBHOOK_URL", f"{slack},{generic}")
+    response = client.post(
+        "/pack",
+        files={"file": ("example.apk", make_minimal_apk())},
+        data={"webhook_url": f"{slack},{discord}"},
+    )
+    status = _await_terminal(client, response.json()["job_id"])
+    assert status["status"] == "done"
+    assert fired.wait(3)
+    assert delivered == [slack, discord, generic]
+    assert "test-token" not in json.dumps(status)
+    with Session(get_engine()) as session:
+        assert [entry.url for entry in session.query(AppWebhook)] == [generic]
