@@ -1,7 +1,9 @@
-import { apiFetch, getKey } from "./api.js";
-import { escHtml, fmtSize } from "./ui.js";
+import { renderChecks } from "./checks.js";
+import { getKey, request } from "../api.js";
+import { countLabel, escHtml, fmtSize } from "../ui.js";
 
 let selectedFile = null;
+let pending;
 
 export function getSelectedFile() {
   return selectedFile;
@@ -19,7 +21,10 @@ export function initAnalysis() {
     const f = e.dataTransfer.files[0];
     if (f) setFile(f);
   });
-  fi.addEventListener("change", () => { if (fi.files[0]) setFile(fi.files[0]); });
+  fi.addEventListener("change", () => {
+    if (fi.files[0]) setFile(fi.files[0]);
+    fi.value = "";
+  });
   const content = document.getElementById("analyze-content");
   content.addEventListener("click", event => {
     const button = event.target.closest("[data-toggle-category]");
@@ -34,31 +39,49 @@ export function initAnalysis() {
 
 function setFile(f) {
   const dz = document.getElementById("dropzone");
-  if (!f.name.endsWith(".apk")) { alert("Please select an .apk file."); return; }
+  if (document.getElementById("file-input").disabled) return;
+  const error = document.getElementById("upload-error");
+  error.textContent = "";
+  if (!f.name.endsWith(".apk")) { error.textContent = "Please choose an .apk file."; return; }
   selectedFile = f;
+  dz.classList.add("has-file");
   dz.querySelector("p").innerHTML =
-    `<strong>${escHtml(f.name)}</strong><br/>${(f.size / 1024 / 1024).toFixed(2)} MB`;
+    `<strong>${escHtml(f.name)}</strong>${fmtSize(f.size)} · <span>Change APK</span>`;
+  document.getElementById("progress-section").style.display = "none";
+  document.getElementById("result-section").style.display = "none";
   analyzeFile(f);
+}
+
+export function retryAnalysis() {
+  if (selectedFile && !document.getElementById("file-input").disabled) analyzeFile(selectedFile);
 }
 
 // ── Analyze ───────────────────────────────────────────────────────────────
 async function analyzeFile(file) {
+  pending?.abort();
+  pending = new AbortController();
+  const { signal } = pending;
   const key = getKey();
-  if (!key) { alert("Set your API key first."); return; }
-
   document.getElementById("analyze-section").style.display = "block";
   document.getElementById("analyze-content").innerHTML = '<div class="analyze-loading">Analyzing APK...</div>';
   document.getElementById("pack-btn").disabled = true;
+  if (!key) {
+    document.getElementById("analyze-content").textContent = "Save an API key to analyze this APK.";
+    document.getElementById("api-key").focus();
+    return;
+  }
 
   const fd = new FormData();
   fd.append("file", file);
+  fd.append("check_release", "true");
 
   try {
-    const res = await apiFetch("/analyze", { method: "POST", body: fd });
-    if (!res.ok) { const e = await res.json(); throw new Error(e.detail || res.statusText); }
-    renderAnalysis(await res.json());
+    const data = await request("/analyze", { method: "POST", body: fd, signal });
+    if (signal.aborted) return;
+    renderAnalysis(data);
     document.getElementById("pack-btn").disabled = false;
   } catch (err) {
+    if (signal.aborted) return;
     document.getElementById("analyze-content").innerHTML =
       `<div style="color:var(--red);font-size:13px">Analysis failed: ${escHtml(err.message)}</div>`;
   }
@@ -66,7 +89,8 @@ async function analyzeFile(file) {
 
 function renderAnalysis(data) {
   const content = document.getElementById("analyze-content");
-  let html = '';
+  let html = data.release ? renderChecks(data.release) : "";
+  html += '<h3>Encryption targets</h3>';
 
   // DEX files (always encrypted, shown as info)
   if (data.dex.files.length) {
@@ -101,7 +125,7 @@ function renderAnalysis(data) {
           <span>String obfuscation</span>
         </label>
         <label class="option-check">
-          <input type="checkbox" id="opt-anti-tamper" checked />
+          <input type="checkbox" id="opt-anti-tamper" checked disabled />
           <span>Anti-tamper (cert check)</span>
         </label>
       </div>
@@ -121,7 +145,7 @@ function renderAnalysis(data) {
 }
 
 function renderFileCategory(id, title, files, checkedByDefault, selectable) {
-  const badge = `${files.length} files · ${fmtSize(files.reduce((s, f) => s + f.size, 0))}`;
+  const badge = `${countLabel(files.length, "file")} · ${fmtSize(files.reduce((s, f) => s + f.size, 0))}`;
   let html = `<div class="file-category">`;
   html += `<div class="file-category-header">
     <h4>${escHtml(title)}</h4>

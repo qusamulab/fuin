@@ -1,10 +1,11 @@
-import { apiFetch, getKey } from "./api.js";
+import { downloadApp, getKey, request } from "../api.js";
 import { getExcludedFiles, getSelectedFile } from "./analysis.js";
-import { downloadApp, loadApps } from "./apps.js";
+import { refreshApps } from "../history/list.js";
 import { showProgress, showProgressError, updateProgress } from "./progress.js";
-import { escHtml, fmtSize, renderPermsHtml, renderSdkBadge } from "./ui.js";
+import { escHtml, fmtSize, renderPermsHtml, renderSdkBadge } from "../ui.js";
 
 function resetPackButton() {
+  document.getElementById("file-input").disabled = false;
   const button = document.getElementById("pack-btn");
   button.disabled = false;
   button.textContent = "Pack APK";
@@ -18,6 +19,7 @@ export async function startPack() {
 
   const btn = document.getElementById("pack-btn");
   btn.disabled = true;
+  document.getElementById("file-input").disabled = true;
   btn.textContent = "Packing…";
 
   showProgress();
@@ -49,9 +51,7 @@ export async function startPack() {
 
   let jobId;
   try {
-    const res = await apiFetch("/pack", { method: "POST", body: fd });
-    if (!res.ok) { const e = await res.json(); throw new Error(e.detail || res.statusText); }
-    const data = await res.json();
+    const data = await request("/pack", { method: "POST", body: fd });
     jobId = data.job_id;
   } catch (err) {
     showError(err.message);
@@ -67,7 +67,7 @@ export async function startPack() {
       es.close();
       showResult(ev.result);
       resetPackButton();
-      loadApps();
+      refreshApps();
     } else if (ev.status === "error") {
       es.close();
       showError(ev.error);
