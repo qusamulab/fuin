@@ -1,9 +1,20 @@
-"""Scoped temporary files shared by upload analysis and background packing."""
+"""Temporary uploads and cleanup of stored files."""
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+log = logging.getLogger(__name__)
+
+
+def try_unlink(path: str) -> None:
+    """Best-effort cleanup after a transaction has finished."""
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("could not delete %s: %s", path, exc)
 
 
 @contextmanager

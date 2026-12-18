@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Search packed apps by package name, app ID or SHA-256 in the Web UI and
+  `GET /apps`. The API accepts `q`, `limit` and `offset` and returns the matching
+  count in `X-Total-Count`. Omitting all parameters still returns the full array.
+
+### Fixed
+
+- Keep existing APKs and mappings if a database write fails. Retain shared APKs
+  until the last app is deleted. Reject negative `FUIN_CLEANUP_DAYS`.
+- Check mapping sizes before copying uploads and show the download button
+  immediately after a successful upload.
+- Keep signing passwords out of Gradle command logs and the arguments passed to
+  `apksigner`. Report failed HTTP requests and empty downloads in the Gradle plugin.
+- Preserve paths containing spaces in the GitHub Action and use a separate
+  temporary keystore for each invocation.
+
 ### Changed
 
 - Require Python 3.15 or newer. Local development, CI, the GitHub Action default

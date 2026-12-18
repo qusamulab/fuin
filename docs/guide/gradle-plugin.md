@@ -69,11 +69,13 @@ Then:
 ## CLI mode vs server mode
 
 **CLI mode** shells out to `fuin-pack` on the build machine. Simplest for local and
-single-runner builds; the machine needs fuin installed.
+single-runner builds. The machine needs fuin installed. The plugin passes
+keystore passwords to the child process through its environment.
 
 **Server mode** uploads the APK to a running fuin server and downloads the result.
 Useful when many build agents should share one packing host, or when the Android
-build-tools live only on that host. Set `serverUrl` and `apiKey`.
+build-tools live only on that host. Set `serverUrl` and `apiKey`. A failed HTTP
+request or an empty download fails the task and preserves the previous output.
 
 If both are set, `serverUrl` takes precedence.
 
