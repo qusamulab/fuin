@@ -15,7 +15,7 @@ dependencies {
     implementation(gradleApi())
     testImplementation(kotlin("test"))
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
-    implementation("org.json:json:20260814")
+    implementation("org.json:json:20261213")
 }
 
 gradlePlugin {
