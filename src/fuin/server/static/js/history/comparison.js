@@ -1,3 +1,4 @@
+import { sizeBreakdown } from "../insights.js";
 import { request } from "../api.js";
 import { escHtml, fmtSize } from "../ui.js";
 
@@ -79,5 +80,6 @@ function renderComparison(diff) {
       <th>To · ${escHtml(diff.app_id.slice(0, 8))}</th>
     </tr></thead><tbody>${rows}</tbody></table>
     <strong>Permissions</strong>
-    ${changes ? `<ul>${changes}</ul>` : permissions ? " · No changes" : " · Unavailable"}`;
+    ${changes ? `<ul>${changes}</ul>` : permissions ? " · No changes" : " · Unavailable"}
+    ${diff.sizes ? sizeBreakdown(diff.sizes, "vs selected baseline") : ""}`;
 }

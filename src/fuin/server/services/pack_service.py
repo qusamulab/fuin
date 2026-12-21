@@ -9,8 +9,9 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from fuin.reporting.inventory import inventory
 from fuin.server.config import get_server_settings
-from fuin.server.database import App
+from fuin.server.database import App, BuildInventory
 from fuin.server.files import temporary_apk
 from fuin.server.jobs import Job, JobStatus
 from fuin.server.pipeline import PackOptions, analyze_apk, run_pipeline
@@ -55,7 +56,13 @@ def update_job_record(
 
 
 def _save_app(
-    engine, *, analysis: dict, apk_sig: str, packed_path: str, webhook_urls: list[str]
+    engine,
+    *,
+    analysis: dict,
+    snapshot: dict,
+    apk_sig: str,
+    packed_path: str,
+    webhook_urls: list[str],
 ) -> App:
     with Session(engine) as session:
         entry = App(
@@ -63,6 +70,7 @@ def _save_app(
             apk_signature=apk_sig,
             packed_apk_path=packed_path,
             analysis=analysis,
+            inventory=BuildInventory(data=snapshot),
         )
         AppRepository(session).add(entry, webhook_urls)
         session.commit()
@@ -95,6 +103,7 @@ async def run_pack_job(
                 job.push_threadsafe(loop, {"status": "running", "step": step, "pct": pct})
                 update_job_record(engine, job.job_id, status="running", step=step, pct=pct)
 
+            snapshot = await asyncio.to_thread(inventory, tmp_path, analysis)
             packed = await asyncio.to_thread(
                 run_pipeline, tmp_path, progress=_on_progress, options=options
             )
@@ -106,6 +115,7 @@ async def run_pack_job(
                 _save_app,
                 engine,
                 analysis=analysis,
+                snapshot=snapshot,
                 apk_sig=packed.sha256,
                 packed_path=packed.path,
                 # Slack and Discord URLs contain credentials. Never persist them.

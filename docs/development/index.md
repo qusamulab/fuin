@@ -65,8 +65,7 @@ importing `apk` from `axml`, the code probably belongs on the other side of that
 
 ### Web UI
 
-The browser entry point is `src/fuin/server/static/index.html`. The three
-stylesheets in `css/` correspond to the shared layout, pack form and build history.
+The browser entry point is `src/fuin/server/static/index.html`. Stylesheets in `css/` cover the shared layout, pack form, build history and release controls.
 Register new stylesheets directly in the HTML so the asset tests can follow them.
 
 | Change | Where to start under `static/js/` |
@@ -75,6 +74,8 @@ Register new stylesheets directly in the HTML so the asset tests can follow them
 | File selection and release checks | `pack/analysis.js` and `pack/checks.js` |
 | Job submission, progress and results | `pack/job.js` and `pack/progress.js` |
 | Search, paging, button events and card markup | `history/list.js` and `history/card.js` |
+| Release review, charts and QR sharing | `history/release.js`, `insights.js` and `share.js` |
+| Package settings | `pack/preset.js` |
 | Favorites, notes and tags | `history/annotations.js` |
 | Comparing builds and storage usage | `history/comparison.js` and `history/storage.js` |
 | Mapping uploads and crash reports | `history/mapping.js` |

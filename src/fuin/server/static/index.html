@@ -3,10 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>fuin — Android DEX Packer</title>
+  <title>fuin · Android releases</title>
   <link rel="stylesheet" href="/static/css/base.css" />
   <link rel="stylesheet" href="/static/css/pack.css" />
   <link rel="stylesheet" href="/static/css/history.css" />
+  <link rel="stylesheet" href="/static/css/releases.css" />
 </head>
 <body>
 <header>
@@ -14,27 +15,29 @@
     <div class="brand"><img src="/static/logo.png" alt="fuin" /></div>
     <form class="api-key-row" id="key-form">
       <span id="connection" role="status">API key required</span>
+      <button type="button" id="change-key" hidden>API key</button>
       <input id="api-key" aria-label="API key" type="password" placeholder="Enter API key" autocomplete="off" />
       <button type="submit" id="save-key-btn">Save</button>
     </form>
   </div>
 </header>
 <main class="container workspace">
+  <div id="notice" role="status" hidden></div>
   <section class="packer" aria-labelledby="pack-heading">
     <div class="apps-heading">
-      <h1 id="pack-heading">Pack an APK</h1>
-      <a class="jump" href="#apps-heading">Packed apps ↓</a>
+      <h1 id="pack-heading">New build</h1>
+      <a class="jump" href="#apps-heading">Build history ↓</a>
     </div>
     <div class="pack-content">
 
       <!-- Drop zone -->
       <div class="dropzone" id="dropzone">
-        <input type="file" id="file-input" accept=".apk" aria-label="Choose an APK" />
+        <input type="file" id="file-input" accept=".apk,.aab" aria-label="Choose an APK or AAB" />
         <svg class="dropzone-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M5 14 24 4l19 10-19 10zM5 14v21l19 10 7-4M24 24v21M43 14v9M15 9l19 10v6"/>
           <path d="M38 44V29m-6 6 6-6 6 6"/>
         </svg>
-        <p><strong>Drop an APK here</strong>or <span>choose a file</span> to upload</p>
+        <p><strong>Drop an APK or AAB here</strong>or <span>choose a file</span> · AAB analysis only</p>
       </div>
       <p role="alert" id="upload-error"></p>
 
@@ -42,7 +45,7 @@
       <div id="analyze-section">
         <div class="analyze-card">
           <div id="analyze-content">
-            <div class="analyze-loading">Analyzing APK...</div>
+            <div class="analyze-loading">Analyzing file…</div>
           </div>
         </div>
       </div>
@@ -87,7 +90,8 @@
   <!-- Apps list -->
   <section id="apps-section" aria-labelledby="apps-heading">
     <div class="apps-heading">
-      <h2 id="apps-heading">Packed Apps</h2>
+      <h2 id="apps-heading">Build history <span id="total-builds"></span></h2>
+      <a class="jump" href="#pack-heading">New build ↑</a>
       <button class="refresh-btn" id="refresh-apps-btn">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5" />
@@ -104,8 +108,14 @@
         <input id="apps-search" type="search" maxlength="256" autocomplete="off"
           aria-label="Search by package, app ID, SHA-256, tag or note" placeholder="Package, ID, SHA-256, tag or note" />
       </label>
+      <select id="stage-filter" aria-label="Release stage">
+        <option value="">All stages</option><option value="production">Production</option>
+        <option value="staging">Staging</option><option value="qa">QA</option>
+        <option value="development">Development</option><option value="archived">Archived</option>
+      </select>
       <label class="favorites"><input id="favorites" type="checkbox" /> Favorites</label>
     </div>
+    <div class="filter-status" hidden><span></span><button class="refresh-btn" id="reset-filter">Clear filters</button></div>
     <section id="compare-panel" aria-label="Build comparison" hidden>
       <div class="panel-title">
         <h3>Compare builds</h3>

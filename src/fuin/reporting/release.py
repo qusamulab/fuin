@@ -36,29 +36,76 @@ def compare_builds(before: dict, after: dict) -> dict:
     }
 
 
-def check_signature(path: str) -> tuple[str, str]:
-    """Verify the APK and flag the standard Android and fuin debug certificate names."""
+def normalize_cert(value: str) -> str:
+    digest = value.strip().lower().replace(":", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Expected a SHA-256 certificate fingerprint (64 hex digits).")
+    return digest
+
+
+def _apk_signers(path: str) -> list[tuple[str, str]]:
     tool = find_build_tool("apksigner")
     if not tool:
-        return "error", "Signature unverified. Install Android build-tools (apksigner)."
-    try:
-        result = run_tool(
-            [tool, "verify", "--print-certs", str(Path(path).resolve())],
-            check=False,
-            timeout=45,
-        )
-    except OSError, RuntimeError, UnicodeError:
-        return "error", "Could not run apksigner. Check the Java installation."
+        raise FileNotFoundError
+    result = run_tool(
+        [tool, "verify", "--print-certs", str(Path(path).resolve())],
+        check=False,
+        timeout=45,
+    )
     if result.returncode:
-        return "error", "Signature verification failed. Check the APK with apksigner verify."
-    signers = re.findall(r"^Signer #\d+ certificate DN:\s*(.+)$", result.stdout, re.MULTILINE)
+        raise ValueError
+    names = re.findall(r"^Signer #(\d+) certificate DN:[ \t]*(.+)$", result.stdout, re.MULTILINE)
+    digests = dict(
+        re.findall(
+            r"^Signer #(\d+) certificate SHA-256 digest:[ \t]*([a-fA-F0-9:]+)\s*$",
+            result.stdout,
+            re.MULTILINE,
+        )
+    )
+    return [(dn, normalize_cert(digests[i]) if i in digests else "") for i, dn in names]
+
+
+def verify_signers(path: str, expected: str | None = None) -> tuple[tuple[str, str], str | None]:
+    """Return the check and a verified single-signer fingerprint for future comparisons."""
+    bundle = path.lower().endswith(".aab")
+    try:
+        if bundle:
+            from fuin.reporting.bundle import bundle_signers
+
+            signers = bundle_signers(path)
+        else:
+            signers = _apk_signers(path)
+    except FileNotFoundError:
+        tool = "JDK 17+" if bundle else "Android build-tools (apksigner)"
+        return ("error", f"Signature unverified. Install {tool}."), None
+    except OSError, RuntimeError, ValueError:
+        tool = "JDK 17+ and jarsigner" if bundle else "Java and apksigner"
+        return ("error", f"Signature verification failed. Check the artifact and {tool}."), None
     if not signers:
-        return "error", "Could not read the signing certificate."
+        return ("error", "Could not read the signing certificate."), None
     if any(
-        re.search(r"(?:^|,)\s*CN\s*=\s*(Android|Fuin) Debug\s*(?:,|$)", dn, re.I) for dn in signers
+        re.search(r"(?:^|,)\s*CN\s*=\s*(Android|Fuin) Debug\s*(?:,|$)", dn, re.I)
+        for dn, _ in signers
     ):
-        return "error", "Signed with a debug certificate."
-    return "pass", "Signature verified. No standard debug certificate detected."
+        return ("error", "Signed with a debug certificate."), None
+    digest = signers[0][1] if len(signers) == 1 else None
+    if expected is not None:
+        if not digest or digest != normalize_cert(expected):
+            return (
+                "error",
+                "Expected a single matching signing certificate. SHA-256 mismatch or unavailable.",
+            ), None
+        return ("pass", f"Signing certificate matches SHA-256 {digest}."), digest
+    message = (
+        f"Signature verified. Certificate SHA-256 {digest}."
+        if digest
+        else "Signature verified. No standard debug certificate detected."
+    )
+    return ("pass", message), digest or None
+
+
+def check_signature(path: str, expected: str | None = None) -> tuple[str, str]:
+    return verify_signers(path, expected)[0]
 
 
 def release_check(
@@ -69,6 +116,7 @@ def release_check(
     min_target_sdk: int | None = None,
     max_growth: int = 10,
     temporary_signing: bool | None = None,
+    require_version: bool = False,
 ) -> dict:
     checks = []
 
@@ -86,6 +134,18 @@ def release_check(
         add("Debugging", "pass", "Debugging disabled.")
 
     old = baseline or {}
+    if require_version and not current.get("version_code"):
+        add("Version code", "error", "Missing positive version code.")
+    elif old.get("version_code") is not None:
+        before, after = old["version_code"], current.get("version_code")
+        if after is None or after <= before:
+            add(
+                "Version code",
+                "error" if require_version else "warning",
+                f"Expected a version code greater than {before}.",
+            )
+        else:
+            add("Version code", "pass", f"Increased from {before} to {after}.")
     minimum, target = current.get("min_sdk"), current.get("target_sdk")
     sdk = f"Min API {minimum if minimum is not None else 'unknown'}, target API {target if target is not None else 'unknown'}."
     if not target or (minimum is not None and minimum > target):
@@ -110,12 +170,13 @@ def release_check(
     else:
         add("Permissions", "pass", "No new permissions.")
 
+    size_label = "AAB size" if "modules" in current else "APK size"
     growth = diff["size_delta_percent"]
     if growth is None:
-        add("APK size", "skipped", "No previous size available.")
+        add(size_label, "skipped", "No previous size available.")
     else:
         over = 100 * diff["size_delta_bytes"] > max_growth * old["file_size_bytes"]
-        add("APK size", "warning" if over else "pass", f"{growth:+g}% (limit +{max_growth}%).")
+        add(size_label, "warning" if over else "pass", f"{growth:+g}% (limit +{max_growth}%).")
 
     return {
         "package_name": current.get("package_name"),

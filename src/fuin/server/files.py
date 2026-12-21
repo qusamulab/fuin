@@ -18,9 +18,9 @@ def try_unlink(path: str) -> None:
 
 
 @contextmanager
-def temporary_apk(content: bytes) -> Iterator[str]:
+def temporary_apk(content: bytes, *, bundle: bool = False) -> Iterator[str]:
     """Keep an uploaded APK on disk only for the duration of its processing."""
     with TemporaryDirectory(prefix="fuin-upload-") as directory:
-        path = Path(directory) / "input.apk"
+        path = Path(directory) / ("input.aab" if bundle else "input.apk")
         path.write_bytes(content)
         yield str(path)

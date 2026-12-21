@@ -1,7 +1,7 @@
 # REST API
 
 Use your API key for the app, job, analysis and packing endpoints. The Web UI,
-static files, API documentation and `GET /health` are public.
+static files, API documentation, `GET /health` and the share landing page are public. Shared downloads require the separate link token.
 
 ```bash
 export FUIN_API_KEY=your-secret
@@ -211,7 +211,7 @@ curl -sX POST http://localhost:8000/analyze \
 Same data as [`fuin-pack analyze`](cli.md#analyze). Nothing is stored.
 
 Add `-F check_release=true` to include a `release` object with `checks`,
-`warnings` and `errors` counts and the latest matching `base_id`, if available.
+`warnings` and `errors` counts and the Production `base_id`, falling back to the latest matching build. This also includes `sizes` and `sbom` for the input. Uploading an AAB returns `bundle`, `sizes`, `sbom` and optional release checks without storing the bundle.
 The Web UI requests this automatically. Each check has a name, message and
 status of `pass`, `warning`, `error` or `skipped`.
 
@@ -253,3 +253,34 @@ without retrying.
 ## Full endpoint list
 
 See **[API reference](../reference/api.md)** for status codes and error shapes.
+
+## Release workflow
+
+Use `X-API-Key` on the management endpoints. The `stage` filter on `GET /apps`
+accepts `development`, `qa`, `staging`, `production` and `archived`. Each build
+includes `stage`, `published_at` and `launch_passed` (null when untested).
+
+| Method and path | Result |
+|---|---|
+| `GET /apps/{id}/checks` | Signed output checks, certificate and Production `base_id` |
+| `PUT /apps/{id}/smoke-test` | Store the latest JSON report from `fuin-pack smoke-test`. A different APK digest returns 409. |
+| `PUT /apps/{id}/release` | Set `channel` to `qa`, `staging` or `production`. Send the reviewed `base_id` for Production. |
+| `GET /apps/{id}/history?limit=30` | Latest 1–200 input snapshots, oldest first, for the matching package |
+| `GET /apps/{id}/size` | Compressed sizes and top file deltas against Production |
+| `GET /apps/{id}/sbom` | CycloneDX 1.6 JSON for the original input |
+| `GET /presets/{package}` | Saved options or null |
+| `PUT /presets/{package}` | Replace package options, including `app_class`, boolean switches and an array of `exclude_files`. Credentials and webhook fields are rejected. |
+| `DELETE /presets/{package}` | Remove the preset |
+| `POST /apps/{id}/share` | Send `{"minutes":60}` (1–10080). Returns `url`, `expires_at` and a PNG data URI in `qr`. Replaces any previous link. |
+| `DELETE /apps/{id}/share` | Revoke the active link |
+
+For the first Production release send `{"channel":"production","base_id":null}`.
+Subsequent promotions require the current Production ID. A stale baseline returns
+409. Failed checks return 422. The server rechecks the output during promotion and
+emits `release.production` to server webhooks only after commit. Deleting the
+current Production build returns 409. Historical inputs without a saved inventory
+return 404 for size and SBOM. Comparison still returns aggregate metadata.
+
+`GET /share` serves the landing page. Its fragment carries the download token,
+which the page submits as a form field named `token` to `POST /share/download`.
+Treat the complete link as sensitive. Expired and revoked links return 404.

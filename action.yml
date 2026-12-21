@@ -48,6 +48,9 @@ inputs:
     description: "Verify the packed APK and fail on release errors or warnings"
     required: false
     default: "false"
+  cert-sha256:
+    description: "Expected signing certificate SHA-256 for release checks"
+    required: false
   baseline-apk:
     description: "Previous packed APK of the same package for release checks"
     required: false
@@ -125,11 +128,13 @@ runs:
       shell: bash
       env:
         OUTPUT_APK: ${{ inputs.output-apk }}
+        CERT_SHA256: ${{ inputs.cert-sha256 }}
         BASELINE_APK: ${{ inputs.baseline-apk }}
         MIN_TARGET: ${{ inputs.min-target-sdk }}
         MAX_GROWTH: ${{ inputs.max-growth }}
       run: |
         args=(check --strict "--max-growth=$MAX_GROWTH")
+        if [[ -n "$CERT_SHA256" ]]; then args+=("--cert-sha256=$CERT_SHA256"); fi
         if [[ -n "$BASELINE_APK" ]]; then args+=("--baseline=$BASELINE_APK"); fi
         if [[ -n "$MIN_TARGET" ]]; then args+=("--min-target-sdk=$MIN_TARGET"); fi
         uv run --no-sync --project "$GITHUB_ACTION_PATH" fuin-pack "${args[@]}" -- "$OUTPUT_APK"

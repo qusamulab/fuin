@@ -27,10 +27,12 @@ bar against runtime instrumentation tools like Frida and Xposed.
 Works with Unity, Flutter and standard Android apps. The packaged app needs no
 network connection to fuin. The optional server keeps a searchable build history.
 
-![Web UI showing APK upload, storage, tags and favorites with sample builds](docs/images/dashboard.png)
+![Build history with QA, Production and a failed device test](docs/images/dashboard.png)
 
 | Task | Where to start |
 |---|---|
+| Manage QA, Staging and Production, or share a QR link | [Review a release](docs/guide/web-ui.md#review-a-release) |
+| Check an AAB, export a CycloneDX SBOM or test on a device | [CLI guide](docs/guide/cli.md#android-app-bundles) |
 | Review changes in permissions, SDK levels and size | [Compare two builds](docs/guide/web-ui.md#compare-two-builds) |
 | Check the signed artifact before publishing | [CLI checks](docs/guide/cli.md#check) · [GitHub Action](docs/guide/github-actions.md) |
 | Restore a crash report with the matching mapping | [R8 Retrace](docs/guide/web-ui.md#restore-a-stack-trace) |

@@ -34,6 +34,7 @@ fuin ships a composite action, so a release workflow can pack the APK it just bu
 | `no-resource-encrypt` | no | `false` | Skip asset encryption |
 | `python-version` | no | `3.15` | Python to set up (3.15 or newer) |
 | `release-check` | no | `false` | Run `fuin-pack check --strict` against the output and fail on errors or warnings |
+| `cert-sha256` | no | — | Require this SHA-256 signing certificate when `release-check` is enabled |
 | `baseline-apk` | no | — | Previous packed APK of the same package |
 | `min-target-sdk` | no | — | Minimum acceptable target API |
 | `max-growth` | no | `10` | Maximum allowed size increase in percent |
