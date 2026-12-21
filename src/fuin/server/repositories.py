@@ -7,7 +7,7 @@ from itertools import batched
 from sqlalchemy import Result, or_, select
 from sqlalchemy.orm import Query, Session, contains_eager, load_only
 
-from fuin.server.database import App, AppWebhook, BuildAnnotation, JobRecord
+from fuin.server.database import App, AppWebhook, BuildAnnotation, BuildRelease, JobRecord
 
 
 class AppChangedError(Exception):
@@ -28,13 +28,26 @@ class AppRepository:
         limit: int | None = None,
         offset: int = 0,
         favorites: bool = False,
+        stage: str | None = None,
     ) -> tuple[list[App], int]:
         """Return a stable page and the number of matches before pagination."""
         query = (
             self.session.query(App)
             .outerjoin(App.annotation)
-            .options(contains_eager(App.annotation))
+            .outerjoin(App.release)
+            .outerjoin(App.launch)
+            .options(
+                contains_eager(App.annotation),
+                contains_eager(App.release),
+                contains_eager(App.launch),
+            )
         )
+        if stage == "development":
+            query = query.filter(BuildRelease.app_id.is_(None))
+        elif stage == "archived":
+            query = query.filter(BuildRelease.app_id.is_not(None), BuildRelease.channel.is_(None))
+        elif stage:
+            query = query.filter(BuildRelease.channel == stage)
         if favorites:
             query = query.filter(BuildAnnotation.favorite.is_(True))
         if term := search.strip():
@@ -53,6 +66,24 @@ class AppRepository:
             rows = page.all()
             return rows, len(rows)
         return page.offset(offset).limit(limit).all(), query.count()
+
+    def active(self, package: str, channel: str = "production") -> App | None:
+        return (
+            self.session.query(App)
+            .join(App.release)
+            .options(contains_eager(App.release))
+            .filter(App.package_name == package, BuildRelease.channel == channel)
+            .one_or_none()
+        )
+
+    def history(self, package: str, limit: int) -> list[App]:
+        return (
+            self.session.query(App)
+            .filter(App.package_name == package)
+            .order_by(App.created_at.desc(), App.app_id.desc())
+            .limit(limit)
+            .all()[::-1]
+        )
 
     def latest(self, package: str) -> App | None:
         if not package or package == "unknown":
@@ -80,7 +111,9 @@ class AppRepository:
         # Cleanup only needs the primary key and paths, even for large analysis reports.
         expired = (
             select(App)
-            .where(App.created_at < cutoff)
+            .where(
+                App.created_at < cutoff, ~App.release.has(BuildRelease.published_at.is_not(None))
+            )
             .options(load_only(App.app_id, App.packed_apk_path, App.mapping_path))
         )
         return self.session.scalars(expired).all()
@@ -97,7 +130,11 @@ class AppRepository:
             raise AppChangedError
 
     def delete(self, app: App) -> None:
-        if not self._unchanged(app).delete():
+        if (
+            not self._unchanged(app)
+            .filter(~App.release.has(BuildRelease.channel == "production"))
+            .delete(synchronize_session=False)
+        ):
             raise AppChangedError
 
     def unreferenced_apks(self, paths: set[str]) -> set[str]:

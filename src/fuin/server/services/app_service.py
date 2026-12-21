@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import BinaryIO
+from typing import BinaryIO, cast
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
@@ -13,7 +13,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from fuin.server.database import App, BuildAnnotation
 from fuin.server.files import try_unlink
 from fuin.server.repositories import AppChangedError, AppRepository
-from fuin.server.schemas import AppInfo, BuildDetails
+from fuin.server.schemas import AppInfo, BuildDetails, Stage
 
 
 def save_mapping(apps: AppRepository, app: App, source: BinaryIO, directory: Path) -> None:
@@ -47,7 +47,13 @@ def delete_apps(apps: AppRepository, entries: Sequence[App]) -> None:
 
 def app_info(app: App) -> AppInfo:
     annotation = app.annotation
+    release = app.release
     return AppInfo(
+        launch_passed=app.launch.passed if app.launch else None,
+        stage=cast(Stage, (release.channel or "archived") if release else "development"),
+        published_at=release.published_at.isoformat() + "Z"
+        if release and release.published_at
+        else None,
         app_id=app.app_id,
         package_name=app.package_name,
         apk_signature=app.apk_signature,

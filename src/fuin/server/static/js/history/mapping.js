@@ -2,7 +2,7 @@ import { request, sendJson } from "../api.js";
 import { refreshStorage } from "./storage.js";
 
 export async function uploadMapping(appId, card, button) {
-  const input = card.querySelector("input[type=file]");
+  const input = card.querySelector(".mapping-upload input[type=file]");
   const status = card.querySelector(".mapping-status");
   status.classList.remove("failed");
   if (!input.files[0]) {

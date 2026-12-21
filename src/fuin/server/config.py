@@ -8,8 +8,10 @@ every call rather than captured at import time.
 
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from fuin.config import env_int
+from fuin.reporting.release import normalize_cert
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +34,8 @@ class ServerSettings:
 
     # Webhook
     webhook_url: str
+    expected_cert_sha256: str | None = None
+    public_url: str = ""
 
 
 def get_server_settings() -> ServerSettings:
@@ -40,7 +44,24 @@ def get_server_settings() -> ServerSettings:
     if cleanup_days < 0:
         raise RuntimeError("FUIN_CLEANUP_DAYS must be non-negative")
 
+    url = os.environ.get("FUIN_PUBLIC_URL", "").rstrip("/")
+    if url:
+        parts = urlsplit(url)
+        if (
+            len(url) > 1024
+            or parts.scheme not in ("https", "http")
+            or not parts.hostname
+            or parts.username is not None
+            or parts.query
+            or parts.fragment
+        ):
+            raise RuntimeError(
+                "FUIN_PUBLIC_URL must be an HTTP(S) base URL without credentials, query or fragment."
+            )
+    cert = os.environ.get("FUIN_EXPECTED_CERT_SHA256", "")
     return ServerSettings(
+        public_url=url,
+        expected_cert_sha256=normalize_cert(cert) if cert else None,
         admin_api_key=os.environ.get("FUIN_API_KEY", ""),
         packed_apk_dir=os.environ.get("FUIN_PACKED_DIR", "./data/packed_apks"),
         database_url=os.environ.get("FUIN_DATABASE_URL", "sqlite:///./data/fuin.db"),

@@ -18,10 +18,12 @@ Only the server reads these. The packer ignores them.
 | `FUIN_API_KEY` | **yes** | — | API key for apps, jobs, analysis and packing. The server refuses to start without it. |
 | `FUIN_PACKED_DIR` | no | `./data/packed_apks` | Where packed APKs and mapping files are written |
 | `FUIN_DATABASE_URL` | no | `sqlite:///./data/fuin.db` | SQLAlchemy database URL |
-| `FUIN_MAX_UPLOAD_MB` | no | `500` | Largest accepted APK upload, in MB |
+| `FUIN_MAX_UPLOAD_MB` | no | `500` | Largest accepted APK or AAB upload, in MB |
 | `FUIN_MAX_MAPPING_MB` | no | `50` | Largest accepted ProGuard mapping upload, in MB |
-| `FUIN_CLEANUP_DAYS` | no | `30` | Delete packed apps older than this many days at startup. `0` disables cleanup. Negative values prevent startup. |
-| `FUIN_WEBHOOK_URL` | no | — | Comma-separated URLs to POST to when a pack job finishes |
+| `FUIN_CLEANUP_DAYS` | no | `30` | At startup delete builds older than this many days unless previously promoted to Production. `0` disables cleanup. Negative values prevent startup. |
+| `FUIN_WEBHOOK_URL` | no | — | Comma-separated URLs to POST to on pack completion or Production promotion |
+| `FUIN_PUBLIC_URL` | no | Request base URL | Device-accessible HTTP(S) base URL for QR links. Prefer HTTPS. |
+| `FUIN_EXPECTED_CERT_SHA256` | no | Current Production signer | Expected single signing certificate SHA-256 for all Production promotions. |
 | `FUIN_R8_JAR` | no | — | Path to a standalone R8 jar when the SDK `retrace` command is unavailable. Requires Java. |
 | `FUIN_WEBHOOK_ALLOW_HTTP` | no | `false` | Permit `http://` webhook targets as well as `https://` |
 
@@ -34,6 +36,12 @@ Only the server reads these. The packer ignores them.
     Rejected URLs are dropped with a warning rather than failing the pack.
 
 ---
+
+## Bundle analysis
+
+The CLI and server accept `FUIN_BUNDLETOOL_JAR` pointing to a local standalone bundletool jar.
+Otherwise put `bundletool` on PATH. Use JDK 17+ for bundle analysis and JAR signature verification.
+The Docker image includes both tools.
 
 ## Signing
 

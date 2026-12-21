@@ -24,11 +24,13 @@ def ensure_valid_apk(apk_bytes: bytes, *, filename: str | None) -> None:
 def _too_large(limit: int) -> HTTPException:
     return HTTPException(
         status_code=413,
-        detail=f"APK too large (limit: {limit // (1024 * 1024)} MB)",
+        detail=f"Upload too large (limit: {limit // (1024 * 1024)} MB)",
     )
 
 
-async def read_apk_upload(file: UploadFile, *, max_bytes: int | None = None) -> bytes:
+async def read_apk_upload(
+    file: UploadFile, *, max_bytes: int | None = None, bundle: bool = False
+) -> bytes:
     """Read an uploaded APK, enforcing the size limit as it is read.
 
     ``/analyze`` used to skip the limit entirely and ``/pack`` only applied it
@@ -46,7 +48,15 @@ async def read_apk_upload(file: UploadFile, *, max_bytes: int | None = None) -> 
         chunks.append(chunk)
 
     apk_bytes = b"".join(chunks)
-    ensure_valid_apk(apk_bytes, filename=file.filename)
+    if bundle:
+        if (
+            not file.filename
+            or not file.filename.lower().endswith(".aab")
+            or not apk_bytes.startswith(ZIP_LOCAL_HEADER_MAGIC)
+        ):
+            raise HTTPException(400, "Invalid Android App Bundle.")
+    else:
+        ensure_valid_apk(apk_bytes, filename=file.filename)
     return apk_bytes
 
 

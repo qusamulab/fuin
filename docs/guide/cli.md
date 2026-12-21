@@ -4,8 +4,11 @@
 
 ```bash
 fuin-pack pack <input.apk> <output.apk> [options]
-fuin-pack analyze <input.apk> [--json] [options]
-fuin-pack check <input.apk> [--baseline previous.apk] [--strict] [--json]
+fuin-pack analyze <input.apk|input.aab> [--json] [options]
+fuin-pack check <input.apk|input.aab> [--baseline previous.apk] [--cert-sha256 HEX] [--strict] [--json]
+fuin-pack size <input.apk|input.aab> [--baseline previous.apk] [--limit 10] [--json]
+fuin-pack sbom <input.apk|input.aab>
+fuin-pack smoke-test <input.apk> [--serial DEVICE] [--seconds 5] [--replace]
 ```
 
 ---
@@ -144,15 +147,58 @@ fuin-pack check release.apk --baseline previous-release.apk \
 Verification failure, missing verification tools, recognized Android or fuin
 debug certificates, enabled or unreadable `android:debuggable`, invalid SDK
 settings and targets below `--min-target-sdk` are errors. The debug key check
-uses the certificate common name. Confirm the release signer separately.
+uses the certificate common name. Supply `--cert-sha256` to require one matching signing
+certificate. Use the certificate's SHA-256 fingerprint (64 hex digits, optionally
+colon-separated). The file checksum is a separate value.
 
-With `--baseline`, both APKs must have the same package. New permissions, a
+With `--baseline`, both artifacts must have the same format and package. A version code that fails to increase, new permissions, a
 lower target API, a higher minimum API and size growth above `--max-growth`
 (integer percent, default 10) generate warnings. An unknown minimum API also
 raises a warning. Without a baseline, comparisons are skipped.
 
 The command exits with 1 for errors or, with `--strict`, warnings too. Invalid
 arguments or unreadable inputs exit with 2. A successful check exits with 0.
+
+## Android App Bundles
+
+Install JDK 17+ and [bundletool](https://github.com/google/bundletool/releases).
+Set `FUIN_BUNDLETOOL_JAR` to the standalone jar or put `bundletool` on PATH.
+`analyze app.aab` reports modules, DEX files, the base manifest and archive sizes.
+`check app.aab` also verifies the JAR signature on every payload entry. Use the
+upload certificate when checking a Play App Signing upload. Feature manifests
+are outside the base SDK and permission check. Packing accepts APKs only.
+
+## Size and SBOM
+
+```bash
+fuin-pack size release.apk --baseline last.apk --limit 20 --json
+fuin-pack sbom release.apk > release.cdx.json
+```
+
+Sizes use compressed bytes plus ZIP and signing overhead. AAB sizes represent the
+whole bundle, not an individual device download. File changes include removals.
+`sbom` produces CycloneDX 1.6 JSON from native libraries, embedded JARs and AARs,
+Maven POMs and version markers. It lists license names from POMs and paths to
+license notices. Stripped metadata and dependencies merged into DEX can be missing.
+Use build-system records for a complete dependency inventory.
+
+## Device smoke test
+
+```bash
+adb devices
+fuin-pack smoke-test release.apk --serial DEVICE --seconds 5 > test.json
+```
+
+Run locally with Android platform-tools and an authorized test device. A single
+device is selected automatically. The test refuses to update an installed app
+unless you pass `--replace`. It installs the APK, launches the default activity,
+checks the default package process for 1–120 seconds and looks for matching crash
+records. The app remains installed. Custom process names can require manual testing.
+Success prints a JSON report and exits 0. A failed launch prints a failure report
+and exits 1. Setup and installation errors exit 1 without a report.
+Import this file under **Review → Release → Record a device test**.
+The SHA-256 associates the report with the downloaded binary. These operator-provided
+reports are not signed attestations.
 
 ## Exit behaviour
 

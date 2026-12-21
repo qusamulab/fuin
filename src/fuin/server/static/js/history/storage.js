@@ -6,7 +6,8 @@ let measuring;
 
 export async function refreshStorage() {
   measuring?.abort();
-  if (!getKey()) { dashboard.hidden = true; return; }
+  const totalBuilds = document.getElementById("total-builds");
+  if (!getKey()) { totalBuilds.textContent = ""; dashboard.hidden = true; return; }
   measuring = new AbortController();
   const { signal } = measuring;
   try {
@@ -14,10 +15,11 @@ export async function refreshStorage() {
       await request("/apps/storage", { signal });
     if (signal.aborted) return;
     const missing = apks.missing + mappings.missing;
+    totalBuilds.textContent = builds;
     dashboard.innerHTML = `
       <div class="panel-title">
         <h3>Storage · ${fmtSize(total)}</h3>
-        <span class="hint">${countLabel(builds, "build")} · ${days ? days + "-day retention" : "Cleanup disabled"}</span>
+        <span class="hint">${days ? days + "-day cleanup · Production retained" : "Cleanup disabled"}</span>
       </div>
       <div class="storage-bar" aria-hidden="true">
         <span style="width:${total ? 100 * apks.bytes / total : 0}%"></span>
@@ -30,6 +32,6 @@ export async function refreshStorage() {
       </div>`;
     dashboard.hidden = false;
   } catch {
-    if (!signal.aborted) dashboard.hidden = true;
+    if (!signal.aborted) { totalBuilds.textContent = ""; dashboard.hidden = true; }
   }
 }

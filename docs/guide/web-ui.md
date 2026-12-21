@@ -12,8 +12,7 @@ open <http://localhost:8000>.
    kept in browser storage and sent as `X-API-Key` on every request.
 2. **Drop an `.apk`** onto the upload area, or click to browse.
 3. **Review release checks.** The server verifies the input signature and reads
-   the manifest. It compares size, SDK levels and permissions with the most
-   recent stored input for this package. A missing baseline skips comparisons.
+   the manifest. It compares size, SDK levels and permissions with the Production input for this package, falling back to the most recent stored input. A missing baseline skips comparisons.
    If the server would use a temporary debug key, it flags output signing separately.
    Findings are advisory. Use [the CLI check](cli.md#check) on the final APK before shipping.
 4. **Select encryption targets.** DEX files are always encrypted. Toggle individual
@@ -30,7 +29,7 @@ open <http://localhost:8000>.
 
 ## Packed app list
 
-**Packed Apps** shows the ten newest builds. Type part of a package name, app
+**Build history** shows the ten newest builds. Type part of a package name, app
 ID, tag, note or SHA-256 digest to search the entire history. Use **Previous** and **Next**
 to page through the results. Clear the search field to see all builds again.
 
@@ -39,8 +38,44 @@ share an APK. It covers all builds regardless of the search filter. It excludes
 the database and untracked files. Refresh to pick up changes on disk.
 
 Click the star beside a build, then select **Favorites** to narrow the list.
-Open **Details** to add comma-separated tags and a note, then **Save details**.
+Open **Review → Details** to add comma-separated tags and a note, then **Save details**.
 Favorites follow the same retention schedule as all other builds.
+
+### Review a release
+
+Open **Review build** after packing or **Review** on a history row. **Release**
+verifies the signed APK and checks the version code against Production. View the
+certificate, import a [device test](cli.md#device-smoke-test) and choose QA,
+Staging or Production. Each channel holds one build per package. The previous
+occupant moves to Archived. Production promotion is local to fuin and sends a
+notification to configured server webhooks. No store upload takes place.
+
+Release errors and recorded launch failures block Production. Missing device
+results are skipped. A configured `FUIN_EXPECTED_CERT_SHA256` takes precedence.
+Otherwise verify the first certificate manually. Subsequent promotions check
+against the current Production signer. A build that has reached Production keeps
+its APK and mapping across cleanup, even when archived. Promote a replacement
+before deleting the current Production build.
+
+**Insights** shows the biggest files, size changes against Production and the
+last 30 inputs for this package. **Download input SBOM** exports a
+[metadata-based CycloneDX report](cli.md#size-and-sbom). Older builds without
+saved input inventories still contribute to the charts.
+
+![Input size breakdown and build history charts](../images/insights.png)
+
+**Share QR** issues an expiring link to one APK. Set `FUIN_PUBLIC_URL` to an
+HTTPS origin your device can reach. Anyone with the link can download the file.
+Revoke it at any time, or replace it by creating another. The phone user must
+confirm installation.
+
+### Reuse a configuration
+
+Use **Package preset → Save current** after selecting an APK. **Apply** restores
+that package's file selections, application class and options. Credentials and
+webhooks are excluded. With more than eight files in a category, filter by path
+to change only visible entries. AAB uploads use analysis mode and have no pack
+settings or persistent history.
 
 ### Compare two builds
 
@@ -53,7 +88,7 @@ changes are listed below the table. **Clear** resets the baseline.
 
 ### Restore a stack trace
 
-Open **Details** to see a build’s full ID and checksum. After a mapping upload,
+Open **Review → Details** to see a build’s full ID and checksum. After a mapping upload,
 **Download mapping.txt** becomes available immediately. The list uses
 [`GET /apps`](rest-api.md#list-packed-apps) and supports the following actions.
 
@@ -74,7 +109,7 @@ Use **Copy result** to copy the restored trace. If the tool is unavailable
 [`FUIN_R8_JAR`](../reference/configuration.md) and install Java. For a timeout
 or a response larger than 2 MiB, retry with a shorter trace.
 
-Old entries are cleaned up automatically after
+Entries never promoted to Production are cleaned up automatically after
 [`FUIN_CLEANUP_DAYS`](../reference/configuration.md) days.
 
 ## Limits

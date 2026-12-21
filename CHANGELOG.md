@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Track QA, Staging and Production, retain released APKs and mappings, verify
+  signer fingerprints and share one APK through a revocable QR link.
+- Reuse per-package presets and review input file sizes, trends and CycloneDX
+  inventories. Inspect signed Android App Bundles with bundletool and the JDK.
+- Test launches locally with ADB and import a report against the exact signed
+  build. The dashboard highlights recorded failures and blocks promotion.
+- Migration 0004 adds release, inventory, launch result, preset and share tables.
+
 - Compare builds, track storage, search tags and notes, and filter favorites
   in the Web UI and API. Migration 0003 adds build annotations.
 - Review release checks on upload. Use `fuin-pack check` or opt in with

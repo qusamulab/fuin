@@ -105,7 +105,12 @@ def notification(url: str, payload: dict) -> dict:
     result = payload["result"]
     # Manifest text is supplied by the uploader. Keep it out of mention/link markup.
     package = re.sub(r"[^a-zA-Z0-9._-]", "_", result["package_name"])[:255]
-    message = f"fuin · Pack complete\n{package}\nBuild {result['app_id']}"
+    title = (
+        "Promoted to Production"
+        if payload.get("event") == "release.production"
+        else "Pack complete"
+    )
+    message = f"fuin · {title}\n{package}\nBuild {result['app_id']}"
     if provider == "slack":
         return {"text": message, "mrkdwn": False, "unfurl_links": False}
     return {"content": message, "allowed_mentions": {"parse": []}}

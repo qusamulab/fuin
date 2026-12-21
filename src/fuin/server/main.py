@@ -12,6 +12,15 @@ Routes live in :mod:`fuin.server.routers`:
   PATCH  /apps/{app_id}                 — Edit build tags, note and favorite
   GET    /apps/{app_id}/compare         — Compare two APK snapshots
   POST   /apps/{app_id}/retrace         — Restore a stack trace with the build's mapping
+  GET    /apps/{app_id}/checks          — Signed output and device checks
+  PUT    /apps/{app_id}/smoke-test      — Record a matching test report
+  PUT    /apps/{app_id}/release         — Set the current build of a channel
+  GET    /apps/{app_id}/history         — Package trend data
+  GET    /apps/{app_id}/size            — Input archive size breakdown
+  GET    /apps/{app_id}/sbom            — CycloneDX JSON
+  POST   /apps/{app_id}/share           — Issue an expiring link
+  DELETE /apps/{app_id}/share           — Revoke the link
+  POST   /share/download                — Download one APK by capability
   GET    /apps/{app_id}/download        — Download packed APK
   GET    /apps/{app_id}/mapping         — Download ProGuard mapping
   POST   /apps/{app_id}/mapping/upload  — Upload ProGuard mapping
@@ -26,7 +35,7 @@ from fastapi.staticfiles import StaticFiles
 
 from fuin.server.config import validate_server_config
 from fuin.server.deps import get_engine
-from fuin.server.routers import app_files, apps, jobs, pack, ui
+from fuin.server.routers import app_files, apps, jobs, pack, releases, sharing, ui
 from fuin.server.routers.ui import STATIC_DIR
 from fuin.server.services.cleanup_service import cleanup_old_records, fail_stranded_jobs
 
@@ -52,8 +61,7 @@ app = FastAPI(title="fuin Packer Server", lifespan=lifespan)
 def health() -> dict[str, str]:
     """Unauthenticated liveness probe for containers and load balancers.
 
-    Deliberately reports nothing but reachability — it is the one route without
-    an API key, so it must not disclose configuration.
+    Deliberately reports nothing but reachability — it must not disclose configuration.
     """
     return {"status": "ok"}
 
@@ -65,6 +73,8 @@ app.include_router(pack.router)
 app.include_router(jobs.router)
 app.include_router(apps.router)
 app.include_router(app_files.router)
+app.include_router(releases.router)
+app.include_router(sharing.router)
 
 
 def run() -> None:

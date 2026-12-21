@@ -47,3 +47,18 @@ export function renderSdkBadge(value, label) {
   return value != null
     ? `<span class="sdk-badge">${escHtml(label)}: API ${escHtml(value)}</span>` : "";
 }
+
+let noticeTimer;
+export function notify(message) {
+  const notice = document.getElementById("notice");
+  clearTimeout(noticeTimer);
+  notice.textContent = message;
+  notice.hidden = false;
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, 4500);
+}
+
+export function keyEditor(open) {
+  document.getElementById("change-key").hidden = open;
+  document.getElementById("api-key").hidden = !open;
+  document.getElementById("save-key-btn").hidden = !open;
+}

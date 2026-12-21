@@ -1,6 +1,7 @@
 import { downloadApp, getKey, request } from "../api.js";
-import { getExcludedFiles, getSelectedFile } from "./analysis.js";
-import { refreshApps } from "../history/list.js";
+import { packOptions } from "./preset.js";
+import { getSelectedFile } from "./analysis.js";
+import { refreshApps, reviewBuild } from "../history/list.js";
 import { showProgress, showProgressError, updateProgress } from "./progress.js";
 import { escHtml, fmtSize, renderPermsHtml, renderSdkBadge } from "../ui.js";
 
@@ -27,27 +28,11 @@ export async function startPack() {
 
   const fd = new FormData();
   fd.append("file", selectedFile);
-  const appClass = document.getElementById("app-class").value.trim();
-  if (appClass) fd.append("app_class", appClass);
+  for (const [key, value] of Object.entries(packOptions())) {
+    fd.append(key, Array.isArray(value) ? value.join(",") : value);
+  }
   const webhookUrl = document.getElementById("webhook-url").value.trim();
   if (webhookUrl) fd.append("webhook_url", webhookUrl);
-
-  // Encryption options
-  const excluded = getExcludedFiles();
-  if (excluded.length) fd.append("exclude_files", excluded.join(","));
-
-  const hasNative = document.querySelectorAll('input[data-category="native"]:checked').length > 0;
-  const hasAssets = document.querySelectorAll('input[data-category="assets"]:checked').length > 0;
-  fd.append("encrypt_native", hasNative);
-  fd.append("encrypt_assets", hasAssets);
-
-  // Protection options
-  const rootDet = document.getElementById("opt-root-detection")?.checked || false;
-  const emuDet = document.getElementById("opt-emulator-detection")?.checked || false;
-  const strEnc = document.getElementById("opt-encrypt-strings")?.checked || false;
-  fd.append("root_detection", rootDet);
-  fd.append("emulator_detection", emuDet);
-  fd.append("encrypt_strings", strEnc);
 
   let jobId;
   try {
@@ -133,14 +118,17 @@ function showResult(result) {
     ${permsHtml}
     ${reportHtml}
     ${metaRow("SHA-256", result.apk_signature.substring(0, 32) + "…")}
+    <button class="btn-sm" data-review-result>Review build</button>
     <button class="download-btn" data-download-result>
       ⬇ Download packed APK
     </button>
   `;
+  card.querySelector("[data-review-result]").addEventListener("click", () => reviewBuild(result.app_id));
   card.querySelector("[data-download-result]").addEventListener("click", () => {
     downloadApp(result.app_id, result.package_name);
   });
   document.getElementById("result-section").style.display = "block";
+  card.scrollIntoView({block:"nearest"});
 }
 
 function showError(msg) {
@@ -148,6 +136,7 @@ function showError(msg) {
   card.innerHTML = `<h3 class="error-title">✗ Pack failed</h3>
     <div class="meta-row"><span class="val" style="color:var(--red)">${escHtml(msg)}</span></div>`;
   document.getElementById("result-section").style.display = "block";
+  card.scrollIntoView({block:"nearest"});
 
   showProgressError();
 }

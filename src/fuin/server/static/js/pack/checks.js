@@ -6,21 +6,30 @@ export function renderChecks(report) {
     <span class="state ${escHtml(item.status)}">${labels[item.status]}</span>
     <strong>${escHtml(item.name)}</strong><span>${escHtml(item.message)}</span>
   </div>`;
+  const device = report.checks.find(item => item.name === "Device test");
   const issues = report.checks.filter(item => ["warning", "error"].includes(item.status));
-  const other = report.checks.filter(item => ["pass", "skipped"].includes(item.status));
+  issues.sort((a, b) => Number(b.status === "error") - Number(a.status === "error"));
+  const other = report.checks.filter(item => item !== device && ["pass", "skipped"].includes(item.status));
+  const pending = device?.status === "skipped";
+  const state = report.errors ? "error" : report.warnings ? "warning" : pending ? "pending" : "pass";
+  const summary = [
+    report.errors && countLabel(report.errors, "error"),
+    report.warnings && countLabel(report.warnings, "warning"),
+  ].filter(Boolean).join(" · ") || (pending ? "Device test pending" : "No issues found");
   const baseline = report.base_id
-    ? "Compared with " + report.base_id.slice(0, 8)
-    : "First build · no baseline";
+    ? `${report.baseline} · ${report.base_id.slice(0, 8)}`
+    : "No baseline";
   return `<section class="checks">
     <div class="panel-title"><h3>Release checks</h3>
-      <span class="hint">${countLabel(report.errors, "error")} · ${countLabel(report.warnings, "warning")}</span>
+      <span class="check-summary ${state}">${summary}</span>
     </div>
-    <p class="hint">Input APK · ${escHtml(report.package_name)} · ${escHtml(baseline)}</p>
+    <p class="hint">${escHtml(report.artifact || "Input APK")} · ${escHtml(report.package_name)} · ${escHtml(baseline)}</p>
     ${issues.map(row).join("")}
+    ${device && !issues.includes(device) ? row(device) : ""}
     ${other.length ? `<details class="check-details">
       <summary>${other.filter(item => item.status === "pass").length} passed · ${other.filter(item => item.status === "skipped").length} skipped</summary>
       ${other.map(row).join("")}
     </details>` : ""}
-    <small class="hint">${issues.length ? "You can still pack this APK. " : ""}Verify the final signature before publishing.</small>
+    ${report.artifact ? "" : `<small class="hint">${issues.length ? "You can still pack this APK. " : ""}Check the signed APK under Review before release.</small>`}
   </section>`;
 }

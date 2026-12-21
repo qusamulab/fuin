@@ -16,6 +16,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
     event,
     func,
@@ -48,7 +49,66 @@ class App(Base):
         cascade="all, delete-orphan", passive_deletes=True
     )
 
+    launch: Mapped[LaunchResult | None] = relationship(passive_deletes=True)
+    release: Mapped[BuildRelease | None] = relationship(passive_deletes=True)
+    inventory: Mapped[BuildInventory | None] = relationship(passive_deletes=True)
+
     __table_args__ = (Index("ix_apps_created_at", "created_at"),)
+
+
+class BuildRelease(Base):
+    """One current build per package/channel. A replaced release keeps its history."""
+
+    __tablename__ = "build_releases"
+    app_id: Mapped[str] = mapped_column(
+        ForeignKey("apps.app_id", ondelete="CASCADE"), primary_key=True
+    )
+    package_name: Mapped[str] = mapped_column(String)
+    channel: Mapped[str | None] = mapped_column(String)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime)
+    certificate: Mapped[str | None] = mapped_column(String)
+    output: Mapped[dict | None] = mapped_column(JSON, deferred=True)
+    revision: Mapped[int] = mapped_column(nullable=False)
+    __mapper_args__ = {"version_id_col": revision}  # noqa: RUF012
+    __table_args__ = (UniqueConstraint("package_name", "channel", name="uq_package_channel"),)
+
+
+class BuildInventory(Base):
+    """Large metadata kept out of job events, webhooks and paged list responses."""
+
+    __tablename__ = "build_inventory"
+    app_id: Mapped[str] = mapped_column(
+        ForeignKey("apps.app_id", ondelete="CASCADE"), primary_key=True
+    )
+    data: Mapped[dict] = mapped_column(JSON)
+
+
+class BuildPreset(Base):
+    __tablename__ = "build_presets"
+    package_name: Mapped[str] = mapped_column(String, primary_key=True)
+    options: Mapped[dict] = mapped_column(JSON)
+
+
+class LaunchResult(Base):
+    """Latest operator-reported device test, matched to the output digest on upload."""
+
+    __tablename__ = "launch_results"
+    app_id: Mapped[str] = mapped_column(
+        ForeignKey("apps.app_id", ondelete="CASCADE"), primary_key=True
+    )
+    passed: Mapped[bool] = mapped_column()
+    observed_seconds: Mapped[int] = mapped_column()
+    launch_ms: Mapped[int | None] = mapped_column()
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class DownloadLink(Base):
+    __tablename__ = "download_links"
+    app_id: Mapped[str] = mapped_column(
+        ForeignKey("apps.app_id", ondelete="CASCADE"), primary_key=True
+    )
+    digest: Mapped[str] = mapped_column(String, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class BuildAnnotation(Base):
