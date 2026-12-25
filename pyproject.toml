@@ -17,7 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 server = [
-    "fastapi>=0.165.0",
+    "fastapi>=0.168.4",
     "uvicorn[standard]>=0.57.0",
     "python-multipart>=0.0.34",
     "sqlalchemy>=2.1.10",
