@@ -24,13 +24,15 @@ from fuin.axml.constants import (
     CHUNK_RESOURCE_MAP,
     CHUNK_STRING_POOL,
     CHUNK_XML_START_ELEMENT,
+    STRING_POOL_OFFSET,
+    UNKNOWN_PACKAGE,
 )
 
 # Flag in the string-pool header marking UTF-8 (rather than UTF-16LE) strings.
 _FLAG_UTF8 = 0x100
 
 # ResStringPool_header is 7 u32s; the offsets array follows it.
-_POOL_HEADER_SIZE = 28
+POOL_HEADER_SIZE = 28
 
 
 def read_u32(data: bytes, offset: int) -> int:
@@ -48,14 +50,14 @@ def fallback_package_name(axml: bytes) -> str:
     """
     idx = axml.find(b"package")
     if idx == -1:
-        return "unknown"
+        return UNKNOWN_PACKAGE
     chunk = axml[idx : idx + 256]
     for encoding in ("utf-8", "utf-16-le"):
         text = chunk.decode(encoding, errors="ignore")
         for p in text.split():
             if "." in p and p.replace(".", "").replace("_", "").isalnum():
                 return p
-    return "unknown"
+    return UNKNOWN_PACKAGE
 
 
 def _utf8_length(data: bytes, pos: int) -> tuple[int, int]:
@@ -161,7 +163,7 @@ class StringPool:
 
 def read_string_pool(data: bytes, sp_offset: int) -> StringPool | None:
     """Parse the string pool at ``sp_offset``. Returns None if it isn't one."""
-    if len(data) < sp_offset + _POOL_HEADER_SIZE:
+    if len(data) < sp_offset + POOL_HEADER_SIZE:
         return None
     if read_u32(data, sp_offset) != CHUNK_STRING_POOL:
         return None
@@ -173,7 +175,7 @@ def read_string_pool(data: bytes, sp_offset: int) -> StringPool | None:
     strings_start = read_u32(data, sp_offset + 20)
 
     is_utf8 = bool(flags & _FLAG_UTF8)
-    offsets_start = sp_offset + _POOL_HEADER_SIZE
+    offsets_start = sp_offset + POOL_HEADER_SIZE
     strings_abs = sp_offset + strings_start
 
     # `string_count` is an attacker-controlled u32 and each entry needs a
@@ -242,11 +244,11 @@ def body_offset(data: bytes) -> int | None:
     """
     if len(data) < 8 or read_u32(data, 0) != AXML_FILE_MAGIC:
         return None
-    pool = read_string_pool(data, 8)
+    pool = read_string_pool(data, STRING_POOL_OFFSET)
     if pool is None:
         return None
 
-    pos = 8 + pool.chunk_size
+    pos = STRING_POOL_OFFSET + pool.chunk_size
     if pos + 8 <= len(data) and read_u32(data, pos) == CHUNK_RESOURCE_MAP:
         pos += read_u32(data, pos + 4)
     return pos

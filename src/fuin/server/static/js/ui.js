@@ -29,9 +29,10 @@ export function renderPermsHtml(perms) {
   if (!perms.length) return "";
   const dangerous = perms.filter(p => DANGEROUS_PERMS.has(p));
   const safe = perms.filter(p => !DANGEROUS_PERMS.has(p));
+  const tag = (p, cls) => `<span class="${cls}">${escHtml(p.replace("android.permission.",""))}</span>`;
   const tags = [
-    ...dangerous.map(p => `<span class="perm-tag dangerous">${escHtml(p.replace("android.permission.",""))}</span>`),
-    ...safe.map(p => `<span class="perm-tag">${escHtml(p.replace("android.permission.",""))}</span>`),
+    ...dangerous.map(p => tag(p, "perm-tag dangerous")),
+    ...safe.map(p => tag(p, "perm-tag")),
   ].join("");
   const dangerNote = dangerous.length ? ` <span style="color:var(--red);font-size:11px">(${dangerous.length} dangerous)</span>` : "";
   return `
@@ -46,6 +47,14 @@ export function renderPermsHtml(perms) {
 export function renderSdkBadge(value, label) {
   return value != null
     ? `<span class="sdk-badge">${escHtml(label)}: API ${escHtml(value)}</span>` : "";
+}
+
+/** A labelled value in an info grid. ``html`` is inserted as is, so escape it first. */
+export function infoCell(label, html) {
+  return `<div class="info-cell">
+      <div class="ic-label">${label}</div>
+      <div class="ic-val">${html}</div>
+    </div>`;
 }
 
 let noticeTimer;

@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 
 from fuin.server import deps
-from fuin.server.repositories import JobRepository
+from fuin.server.database.repositories import JobRepository
 from fuin.server.services.cleanup_service import fail_stranded_jobs
 
 

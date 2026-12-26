@@ -20,33 +20,21 @@ export function showProgress() {
 
 export function renderSteps(activeId) {
   const list = document.getElementById("steps-list");
-  list.innerHTML = STEPS.map(s => {
-    let cls = "";
-    if (s.id === activeId) cls = "active";
-    return `<div class="step-item ${cls}" id="step-${s.id}">
+  list.innerHTML = STEPS.map(s => `<div class="step-item ${s.id === activeId ? "active" : ""}" id="step-${s.id}">
       <div class="step-dot"></div>${escHtml(s.label)}
-    </div>`;
-  }).join("");
+    </div>`).join("");
 }
 
 export function updateProgress(ev) {
   setProgress(ev.step, ev.pct, ev.status === "error");
-  if (ev.status === "running" || ev.status === "done") {
-    let found = false;
-    for (const s of STEPS) {
-      const el = document.getElementById(`step-${s.id}`);
-      if (!el) continue;
-      if (s.id === ev.step) { el.className = "step-item active"; found = true; }
-      else if (!found) { el.className = "step-item done"; }
-      else { el.className = "step-item"; }
-    }
-    if (ev.status === "done") {
-      STEPS.forEach(s => {
-        const el = document.getElementById(`step-${s.id}`);
-        if (el) el.className = "step-item done";
-      });
-    }
-  }
+  if (ev.status !== "running" && ev.status !== "done") return;
+  // An unknown step means every listed one is behind us.
+  const index = STEPS.findIndex(s => s.id === ev.step);
+  const current = ev.status === "done" || index === -1 ? STEPS.length : index;
+  STEPS.forEach((s, i) => {
+    const el = document.getElementById(`step-${s.id}`);
+    if (el) el.className = "step-item" + (i < current ? " done" : i === current ? " active" : "");
+  });
 }
 
 function setProgress(step, pct, isError) {

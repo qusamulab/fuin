@@ -1,7 +1,7 @@
 import { initPreset } from "./preset.js";
 import { sizeBreakdown } from "../insights.js";
-import { renderChecks } from "./checks.js";
-import { getKey, request } from "../api.js";
+import { renderChecks } from "../checks.js";
+import { getKey, request, saveBlob } from "../api.js";
 import { countLabel, escHtml, fmtSize, renderPermsHtml } from "../ui.js";
 
 let selectedFile = null;
@@ -33,20 +33,7 @@ export function initAnalysis() {
     if (button) toggleCategory(button.dataset.toggleCategory);
   });
   content.addEventListener("input", event => {
-    const filter = event.target;
-    if (!filter.matches("[data-filter-files]")) return;
-    const category = filter.closest(".file-category");
-    let matches = 0;
-    for (const row of category.querySelectorAll(".file-item")) {
-      row.hidden = !row.querySelector("input").dataset.filename.toLowerCase().includes(filter.value.toLowerCase());
-      if (!row.hidden) matches++;
-    }
-    category.querySelector(".file-matches").textContent = filter.value ? `${matches} result${matches === 1 ? "" : "s"}` : "";
-    const button = category.querySelector("[data-toggle-category]");
-    if (button) {
-      button.disabled = !matches;
-      button.textContent = filter.value ? "toggle visible" : "toggle all";
-    }
+    if (event.target.matches("[data-filter-files]")) filterFiles(event.target);
   });
   content.addEventListener("change", event => {
     if (event.target.matches("input[data-filename]")) updateSelectionSummary();
@@ -111,114 +98,102 @@ async function analyzeFile(file) {
 
 function renderAnalysis(data) {
   const content = document.getElementById("analyze-content");
-  let html = data.release ? renderChecks(data.release) : "";
-  if (data.bundle) {
-    const info = data.bundle;
-    html += `<h3>Android App Bundle</h3>
-      <p>v${escHtml(info.version_name || "—")} · #${escHtml(info.version_code ?? "—")} · ${info.dex_count} DEX</p>
-      <p class="hint">Modules · ${escHtml(info.modules.join(", "))}</p>
-      <p class="hint">Base API ${info.min_sdk ?? "—"} → ${info.target_sdk ?? "—"} · Analysis only</p>
-      ${renderPermsHtml(info.permissions)}`;
-  }
-  html += `<details class="inventory" ${data.bundle ? "open" : ""}>
-    <summary>Size breakdown &amp; SBOM</summary>
-    ${sizeBreakdown(data.sizes, data.release?.baseline ? "vs " + data.release.baseline : "")}
-    <button class="btn-sm" data-bom>Download SBOM</button>
-    <p class="hint">${countLabel(data.sbom.components.length, "component")} identified from archive metadata. Some dependencies may be missing.</p>
-    </details>`;
-  content.innerHTML = html;
+  content.innerHTML = [
+    data.release ? renderChecks(data.release) : "",
+    data.bundle ? renderBundle(data.bundle) : "",
+    renderInventory(data),
+  ].join("");
   content.querySelector("[data-bom]").addEventListener("click", () => {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(data.sbom, null, 2)], { type: "application/json" }));
-    link.download = "fuin.cdx.json";
-    link.click();
-    URL.revokeObjectURL(link.href);
+    saveBlob(new Blob([JSON.stringify(data.sbom, null, 2)], { type: "application/json" }), "fuin.cdx.json");
   });
   if (data.bundle) return;
-  html = '<section class="preset"></section><h3>Encryption targets</h3>';
 
-  // DEX files (always encrypted, shown as info)
-  if (data.dex.files.length) {
-    html += renderFileCategory('dex', 'DEX Files', data.dex.files, true, false);
-  }
-
-  // Native libraries
-  if (data.native_libs.files.length) {
-    html += renderFileCategory('native', 'Native Libraries (.so)', data.native_libs.files, true, true);
-  }
-
-  // User assets
-  if (data.assets.files.length) {
-    html += renderFileCategory('assets', 'User Assets', data.assets.files, true, true);
-  }
-
-  // Protection options
-  html += `
-    <div class="protection-options">
-      <h4>Runtime Protection</h4>
-      <div class="option-checks">
-        <label class="option-check">
-          <input type="checkbox" id="opt-root-detection" />
-          <span>Root detection</span>
-        </label>
-        <label class="option-check">
-          <input type="checkbox" id="opt-emulator-detection" />
-          <span>Emulator detection</span>
-        </label>
-        <label class="option-check">
-          <input type="checkbox" id="opt-encrypt-strings" />
-          <span>String obfuscation</span>
-        </label>
-        <label class="option-check">
-          <input type="checkbox" id="opt-anti-tamper" checked disabled />
-          <span>Anti-tamper (cert check)</span>
-        </label>
-      </div>
-    </div>
-  `;
-
-  // Summary
-  html += `
-    <div class="analyze-summary">
+  content.insertAdjacentHTML("beforeend", [
+    '<section class="preset"></section><h3>Encryption targets</h3>',
+    // DEX files are always encrypted, so they are listed for information only.
+    renderFileCategory("dex", "DEX Files", data.dex.files, false),
+    renderFileCategory("native", "Native Libraries (.so)", data.native_libs.files, true),
+    renderFileCategory("assets", "User Assets", data.assets.files, true),
+    renderProtectionOptions(),
+    `<div class="analyze-summary">
       <span id="selection-summary"></span>
       <span style="color:var(--muted)">APK: ${fmtSize(data.summary.apk_size)}</span>
-    </div>
-  `;
-
-  content.insertAdjacentHTML("beforeend", html);
+    </div>`,
+  ].join(""));
   initPreset(content.querySelector(".preset"), data.release?.package_name, updateSelectionSummary);
   updateSelectionSummary();
 }
 
-function renderFileCategory(id, title, files, checkedByDefault, selectable) {
-  const badge = `${countLabel(files.length, "file")} · ${fmtSize(files.reduce((s, f) => s + f.size, 0))}`;
-  let html = `<div class="file-category">`;
-  html += `<div class="file-category-header">
-    <h4>${escHtml(title)}</h4>
-    <span class="badge">${badge}</span>`;
-  if (selectable) {
-    html += `<button class="select-all-btn" data-toggle-category="${id}">toggle all</button>`;
-  }
-  html += `</div>`;
-  if (files.length > 8) {
-    html += `<div class="file-filter"><input type="search" data-filter-files placeholder="Filter by path" aria-label="Filter ${escHtml(title)}"><span class="hint file-matches" role="status"></span></div>`;
-  }
-  html += '<div class="file-list">';
+function renderBundle(info) {
+  return `<h3>Android App Bundle</h3>
+      <p>v${escHtml(info.version_name || "—")} · #${escHtml(info.version_code ?? "—")} · ${info.dex_count} DEX</p>
+      <p class="hint">Modules · ${escHtml(info.modules.join(", "))}</p>
+      <p class="hint">Base API ${info.min_sdk ?? "—"} → ${info.target_sdk ?? "—"} · Analysis only</p>
+      ${renderPermsHtml(info.permissions)}`;
+}
 
-  for (const [index, f] of files.entries()) {
-    const checkId = `file-${id}-${index}`;
-    const checked = checkedByDefault ? 'checked' : '';
-    const disabled = selectable ? '' : 'checked disabled';
-    html += `
-      <div class="file-item">
-        <input type="checkbox" id="${checkId}" data-category="${id}" data-filename="${escHtml(f.name)}" ${disabled || checked} />
-        <label for="${checkId}">${escHtml(f.name)}</label>
+function renderInventory({ bundle, release, sizes, sbom }) {
+  return `<details class="inventory" ${bundle ? "open" : ""}>
+    <summary>Size breakdown &amp; SBOM</summary>
+    ${sizeBreakdown(sizes, release?.baseline ? "vs " + release.baseline : "")}
+    <button class="btn-sm" data-bom>Download SBOM</button>
+    <p class="hint">${countLabel(sbom.components.length, "component")} identified from archive metadata. Some dependencies may be missing.</p>
+    </details>`;
+}
+
+function renderProtectionOptions() {
+  const option = (id, label, attributes = "") => `<label class="option-check">
+          <input type="checkbox" id="opt-${id}" ${attributes} />
+          <span>${label}</span>
+        </label>`;
+  return `<div class="protection-options">
+      <h4>Runtime Protection</h4>
+      <div class="option-checks">
+        ${option("root-detection", "Root detection")}
+        ${option("emulator-detection", "Emulator detection")}
+        ${option("encrypt-strings", "String obfuscation")}
+        ${option("anti-tamper", "Anti-tamper (cert check)", "checked disabled")}
+      </div>
+    </div>`;
+}
+
+function renderFileCategory(id, title, files, selectable) {
+  if (!files.length) return "";
+  const size = files.reduce((total, f) => total + f.size, 0);
+  const toggle = selectable
+    ? `<button class="select-all-btn" data-toggle-category="${id}">toggle all</button>` : "";
+  const filter = files.length > 8
+    ? `<div class="file-filter"><input type="search" data-filter-files placeholder="Filter by path" aria-label="Filter ${escHtml(title)}"><span class="hint file-matches" role="status"></span></div>`
+    : "";
+  const rows = files.map((f, index) => `<div class="file-item">
+        <input type="checkbox" id="file-${id}-${index}" data-category="${id}" data-filename="${escHtml(f.name)}" checked ${selectable ? "" : "disabled"} />
+        <label for="file-${id}-${index}">${escHtml(f.name)}</label>
         <span class="file-size">${fmtSize(f.size)}</span>
-      </div>`;
-  }
+      </div>`).join("");
+  return `<div class="file-category">
+    <div class="file-category-header">
+      <h4>${escHtml(title)}</h4>
+      <span class="badge">${countLabel(files.length, "file")} · ${fmtSize(size)}</span>${toggle}
+    </div>
+    ${filter}
+    <div class="file-list">${rows}</div>
+  </div>`;
+}
 
-  html += `</div></div>`;
-  return html;
+function filterFiles(filter) {
+  const category = filter.closest(".file-category");
+  const term = filter.value.toLowerCase();
+  let matches = 0;
+  for (const row of category.querySelectorAll(".file-item")) {
+    row.hidden = !row.querySelector("input").dataset.filename.toLowerCase().includes(term);
+    if (!row.hidden) matches++;
+  }
+  category.querySelector(".file-matches").textContent = term ? countLabel(matches, "result") : "";
+  const button = category.querySelector("[data-toggle-category]");
+  if (button) {
+    button.disabled = !matches;
+    button.textContent = term ? "toggle visible" : "toggle all";
+  }
 }
 
 function toggleCategory(category) {

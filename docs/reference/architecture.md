@@ -115,7 +115,10 @@ They are declared once in `src/fuin/contract.py`.
 ```text
 fuin/
 ├── src/fuin/                  # Python package (src layout)
-│   ├── cli.py                 # fuin-pack entry point
+│   ├── cli/                   # fuin-pack entry point
+│   │   ├── parser.py          #   commands and options
+│   │   ├── commands.py        #   one handler per command
+│   │   └── output.py          #   human-readable output
 │   ├── config.py              # packer settings
 │   ├── packer.py              # end-to-end pack orchestration
 │   ├── contract.py            # asset paths shared with the stub
@@ -133,26 +136,39 @@ fuin/
 │   │   ├── stub_dex.py        #   locate or build the stub DEX
 │   │   ├── tools.py           #   locate and run SDK build-tools
 │   │   └── zip_tools.py       #   shared ZIP helpers
+│   ├── aab/                   # Android App Bundles
+│   │   ├── info.py            #   metadata, through bundletool
+│   │   ├── signers.py         #   signing certificates, through the JDK
+│   │   └── BundleSigners.java #   run by signers.py
 │   ├── encryption/            # what gets encrypted
 │   │   ├── aes.py             #   AES-256-GCM
 │   │   ├── dex_strings.py     #   DEX string obfuscation
 │   │   ├── native_libs.py     #   .so encryption
 │   │   └── resources.py       #   asset encryption
-│   ├── reporting/
+│   ├── reporting/             # read-only views
 │   │   ├── analyze.py         #   encryptable-target preview
-│   │   ├── release.py         #   release checks and input build comparisons
+│   │   ├── inventory.py       #   size breakdown and CycloneDX SBOM
 │   │   └── report.py          #   pack diff report
+│   ├── release/               # is a build fit to release?
+│   │   ├── checks.py          #   release policy
+│   │   ├── comparison.py      #   build-to-build comparison
+│   │   ├── signers.py         #   signer verification and pinning
+│   │   └── device.py          #   ADB launch test
 │   ├── assets/stub.dex        # pre-built stub, ships in the wheel
 │   └── server/                # FastAPI service — `fuin[server]`
 │       ├── main.py            # app assembly
 │       ├── config.py          # server-only settings
 │       ├── deps.py            # engine, session, repositories, auth
-│       ├── database.py        # SQLAlchemy models
-│       ├── repositories.py    # all ORM queries
+│       ├── database/          # storage
+│       │   ├── models.py      #   SQLAlchemy models
+│       │   ├── engine.py      #   engine setup
+│       │   ├── repositories.py #  all ORM queries
+│       │   └── timestamps.py  #   naive-UTC timestamps as stored
 │       ├── schemas.py         # Pydantic request/response models
 │       ├── pipeline.py        # the only boundary into the core packer
 │       ├── jobs.py            # in-memory job store
 │       ├── background.py      # detached-task helper
+│       ├── errors.py          # failed writes → HTTP 409
 │       ├── files.py           # temporary files and file cleanup
 │       ├── uploads.py         # HTTP upload validation and size limits
 │       ├── routers/           # HTTP routes by resource
@@ -160,17 +176,24 @@ fuin/
 │       │   ├── app_files.py   # downloads, mappings and Retrace
 │       │   ├── pack.py        # upload, preview and job submission
 │       │   ├── jobs.py        # job status and streaming
+│       │   ├── releases.py    # output checks, device reports and promotion
+│       │   ├── insights.py    # package history, size and SBOM
+│       │   ├── presets.py     # packing options per package
+│       │   ├── sharing.py     # expiring download links
 │       │   └── ui.py          # web UI entry point
 │       ├── services/          # storage, pack jobs, cleanup, notifications and Retrace
 │       └── static/            # web UI, served without a frontend build step
 │           ├── index.html     # page structure
-│           ├── css/           # base.css, pack.css, history.css
+│           ├── css/           # base.css, pack.css, history.css, releases.css
 │           └── js/
 │               ├── app.js     # initialization and page events
 │               ├── api.js     # API key, authenticated requests, downloads
 │               ├── ui.js      # shared formatting and accessible markup
-│               ├── pack/      # selection, release checks, progress and results
-│               └── history/   # list, cards, storage, comparisons, annotations and mapping
+│               ├── checks.js  # release check results
+│               ├── insights.js # size breakdown and trends
+│               ├── share.js   # the page a shared link opens
+│               ├── pack/      # selection, presets, progress and results
+│               └── history/   # list, cards, review tabs, promotion, sharing, storage and mapping
 ├── jvm/
 │   ├── stub/                  # Android stub (Kotlin, minSdk 24)
 │   │   └── app/src/main/java/com/fuin/stub/
@@ -198,12 +221,15 @@ fuin/
 ## Layering
 
 **Core packer** (`src/fuin/`) knows nothing about HTTP or databases. It depends only
-on `cryptography` and `python-dotenv`. Its four packages layer strictly downward:
+on `cryptography`, `defusedxml` and `python-dotenv`. Its packages layer strictly downward:
 
 ```text
 packer.py  →  apk/  →  axml/
            ↘  encryption/
-           ↘  reporting/
+
+release/   →  aab/  →  apk/
+
+cli/       →  packer.py, reporting/, release/, aab/
 ```
 
 `axml/` is purely byte-level — it never opens a ZIP or touches the filesystem, so it
@@ -214,7 +240,7 @@ toolchain; the manifest patch is an APK-level operation there
 **Server** (`src/fuin/server/`) is layered:
 
 ```text
-routers/  →  services/  →  repositories.py  →  database.py
+routers/  →  services/  →  database/repositories.py  →  database/models.py
                     ↘
                      pipeline.py  →  core packer
 ```

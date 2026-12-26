@@ -4,9 +4,6 @@ Byte-level only, like the rest of :mod:`fuin.axml`. The APK-level wrapper that
 pulls the manifest out of a ZIP lives in :mod:`fuin.apk.info`.
 """
 
-import logging
-
-from fuin.axml import reader as axml_mod
 from fuin.axml.constants import (
     RES_DEBUGGABLE,
     RES_MIN_SDK,
@@ -14,11 +11,28 @@ from fuin.axml.constants import (
     RES_TARGET_SDK,
     RES_VERSION_CODE,
     RES_VERSION_NAME,
+    STRING_POOL_OFFSET,
     TYPE_INT_BOOLEAN,
     TYPE_STRING,
 )
+from fuin.axml.reader import (
+    Attribute,
+    StartElement,
+    StringPool,
+    body_offset,
+    iter_start_elements,
+    read_string_pool,
+)
 
-log = logging.getLogger(__name__)
+PERMISSION_TAGS = frozenset({"uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"})
+
+# Component element → the count it contributes to in the manifest info.
+COMPONENT_FIELDS = {
+    "activity": "activities",
+    "service": "services",
+    "receiver": "receivers",
+    "provider": "providers",
+}
 
 
 def empty_manifest_info() -> dict:
@@ -42,6 +56,45 @@ def empty_manifest_info() -> dict:
     }
 
 
+class _ElementAttributes:
+    """One element's attributes, looked up by resource ID or by literal name.
+
+    ``android:*`` attributes carry a resource ID. Everything else — ``package``
+    on ``<manifest>``, most notably — does not, so the string pool is the only
+    way to find it. When an attribute is repeated, the last one wins.
+    """
+
+    def __init__(self, element: StartElement, pool: StringPool) -> None:
+        self._pool = pool
+        self._by_res_id = {pool.res_id(a.name_index): a for a in element.attributes}
+        self._by_name_index = {a.name_index: a for a in element.attributes}
+
+    def _raw_string(self, attr: Attribute) -> str:
+        return self._pool.get(attr.raw_value_index) if attr.value_type == TYPE_STRING else ""
+
+    def string(self, res_id: int) -> str:
+        attr = self._by_res_id.get(res_id)
+        if attr is None:
+            return ""
+        return self._raw_string(attr) or self._pool.get(attr.value_data)
+
+    def integer(self, res_id: int) -> int | None:
+        attr = self._by_res_id.get(res_id)
+        return attr.value_data if attr else None
+
+    def boolean(self, res_id: int, *, default: bool) -> bool | None:
+        """None when the value is a reference that cannot be resolved here."""
+        attr = self._by_res_id.get(res_id)
+        if attr is None:
+            return default
+        return bool(attr.value_data) if attr.value_type == TYPE_INT_BOOLEAN else None
+
+    def named(self, name: str) -> str:
+        index = self._pool.index_of(name)
+        attr = self._by_name_index.get(index) if index is not None else None
+        return self._raw_string(attr) if attr else ""
+
+
 def parse_manifest(axml: bytes) -> dict:
     """Extract metadata from a binary AndroidManifest.xml.
 
@@ -50,73 +103,31 @@ def parse_manifest(axml: bytes) -> dict:
     """
     result: dict = empty_manifest_info()
 
-    pos = axml_mod.body_offset(axml)
+    pos = body_offset(axml)
     if pos is None:
         return result
-    pool = axml_mod.read_string_pool(axml, 8)
+    pool = read_string_pool(axml, STRING_POOL_OFFSET)
     if pool is None or not pool.strings:
         return result
 
-    for elem in axml_mod.iter_start_elements(axml, pos):
-        elem_name = pool.get(elem.name_index)
+    for element in iter_start_elements(axml, pos):
+        tag = pool.get(element.name_index)
+        attrs = _ElementAttributes(element, pool)
 
-        # Attributes are addressable two ways: by resource ID (android:* attrs)
-        # and by pool index (everything else, e.g. `package` on <manifest>).
-        by_res_id: dict[int, tuple[int, str]] = {}
-        by_name: dict[int, tuple[int, str]] = {}
-        for attr in elem.attributes:
-            raw_str = pool.get(attr.raw_value_index) if attr.value_type == TYPE_STRING else ""
-            value = (attr.value_data, raw_str)
-            by_res_id[pool.res_id(attr.name_index)] = value
-            by_name[attr.name_index] = value
-
-        def _str_val(rid: int, *, _by_res_id=by_res_id) -> str:
-            v = _by_res_id.get(rid)
-            return (v[1] or pool.get(v[0])) if v else ""
-
-        def _int_val(rid: int, *, _by_res_id=by_res_id) -> int | None:
-            v = _by_res_id.get(rid)
-            return v[0] if v else None
-
-        def _named_val(name: str, *, _by_name=by_name) -> str:
-            """Look up an attribute by literal name.
-
-            Attributes outside the ``android`` namespace — ``package`` on
-            ``<manifest>``, most notably — carry no resource ID, so the string
-            pool is the only way to find them.
-            """
-            idx = pool.index_of(name)
-            if idx is None:
-                return ""
-            v = _by_name.get(idx)
-            return v[1] if v and v[1] else ""
-
-        if elem_name == "manifest":
-            result["package_name"] = _named_val("package") or _str_val(0)
-            result["version_code"] = _int_val(RES_VERSION_CODE)
-            result["version_name"] = _str_val(RES_VERSION_NAME)
-        elif elem_name == "uses-sdk":
-            result["min_sdk"] = _int_val(RES_MIN_SDK)
-            result["target_sdk"] = _int_val(RES_TARGET_SDK)
-        elif elem_name == "application":
+        if tag == "manifest":
+            result["package_name"] = attrs.named("package") or attrs.string(0)
+            result["version_code"] = attrs.integer(RES_VERSION_CODE)
+            result["version_name"] = attrs.string(RES_VERSION_NAME)
+        elif tag == "uses-sdk":
+            result["min_sdk"] = attrs.integer(RES_MIN_SDK)
+            result["target_sdk"] = attrs.integer(RES_TARGET_SDK)
+        elif tag == "application":
             # Android defaults to false. An unresolved resource is unknown.
-            result["debuggable"] = False
-            for attr in elem.attributes:
-                if pool.res_id(attr.name_index) == RES_DEBUGGABLE:
-                    result["debuggable"] = (
-                        bool(attr.value_data) if attr.value_type == TYPE_INT_BOOLEAN else None
-                    )
-        elif elem_name in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
-            perm = _str_val(RES_NAME) or _named_val("name")
-            if perm:
-                result["permissions"].append(perm)
-        elif elem_name == "activity":
-            result["activities"] += 1
-        elif elem_name == "service":
-            result["services"] += 1
-        elif elem_name == "receiver":
-            result["receivers"] += 1
-        elif elem_name == "provider":
-            result["providers"] += 1
+            result["debuggable"] = attrs.boolean(RES_DEBUGGABLE, default=False)
+        elif tag in PERMISSION_TAGS:
+            if permission := attrs.string(RES_NAME) or attrs.named("name"):
+                result["permissions"].append(permission)
+        elif tag in COMPONENT_FIELDS:
+            result[COMPONENT_FIELDS[tag]] += 1
 
     return result

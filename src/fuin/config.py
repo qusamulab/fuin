@@ -59,6 +59,11 @@ class Settings:
 
     stub_dex_path: str | None
 
+    @property
+    def has_signing_keystore(self) -> bool:
+        """Whether packing signs with a configured keystore, not a temporary debug one."""
+        return all((self.keystore_path, self.keystore_store_pass, self.keystore_key_pass))
+
 
 def get_settings() -> Settings:
     """Build a :class:`Settings` from the current environment.

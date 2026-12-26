@@ -13,13 +13,13 @@ written once rather than open-coded per field.
 
 import base64
 import hashlib
-import io
 import logging
 import struct
 import subprocess
 import zipfile
 from pathlib import Path
 
+from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.serialization import pkcs7
@@ -28,7 +28,7 @@ from fuin.apk.constants import APK_SIG_BLOCK_MAGIC, APK_V2_BLOCK_ID
 from fuin.apk.keystore import load_key_and_cert
 from fuin.apk.tools import find_build_tool, run_tool
 from fuin.apk.zip_format import find_eocd
-from fuin.apk.zip_tools import copy_zip_entries
+from fuin.apk.zip_tools import copy_zip_entries, rewrite_zip
 from fuin.apk.zipalign import DEFAULT_ALIGNMENT, zipalign_file
 
 log = logging.getLogger(__name__)
@@ -67,35 +67,43 @@ def sign_apk(
     the entries have to be re-aligned before the v2 digest is taken over them.
     """
     bin_path = find_build_tool("apksigner")
-    if bin_path:
-        # check=False: a missing JRE is not fatal — we fall back to the
-        # pure-Python signer below. Any other failure is a real error.
-        result = run_tool(
-            [
-                bin_path,
-                "sign",
-                "--ks",
-                keystore,
-                "--ks-key-alias",
-                key_alias,
-                "--ks-pass",
-                "env:FUIN_KEYSTORE_STORE_PASS",
-                "--key-pass",
-                "env:FUIN_KEYSTORE_KEY_PASS",
-                apk_path,
-            ],
-            extra_env={"FUIN_KEYSTORE_STORE_PASS": store_pass, "FUIN_KEYSTORE_KEY_PASS": key_pass},
-            check=False,
-        )
-        if result.returncode == 0:
-            return
-        if not _looks_like_missing_java(result):
-            raise RuntimeError(f"apksigner failed:\n{result.stderr}")
-        log.info("apksigner could not run (no JRE); using the built-in signer")
+    if bin_path and _run_apksigner(bin_path, apk_path, keystore, key_alias, store_pass, key_pass):
+        return
 
     _sign_v1(apk_path, keystore, key_alias, store_pass)
     zipalign_file(apk_path, alignment=alignment, so_alignment=so_alignment)
     _sign_v2(apk_path, keystore, store_pass)
+
+
+def _run_apksigner(
+    bin_path: str, apk_path: str, keystore: str, key_alias: str, store_pass: str, key_pass: str
+) -> bool:
+    """Run the SDK binary. Returns False when the caller should fall back."""
+    # check=False: a missing JRE is not fatal — we fall back to the
+    # pure-Python signer below. Any other failure is a real error.
+    result = run_tool(
+        [
+            bin_path,
+            "sign",
+            "--ks",
+            keystore,
+            "--ks-key-alias",
+            key_alias,
+            "--ks-pass",
+            "env:FUIN_KEYSTORE_STORE_PASS",
+            "--key-pass",
+            "env:FUIN_KEYSTORE_KEY_PASS",
+            apk_path,
+        ],
+        extra_env={"FUIN_KEYSTORE_STORE_PASS": store_pass, "FUIN_KEYSTORE_KEY_PASS": key_pass},
+        check=False,
+    )
+    if result.returncode == 0:
+        return True
+    if not _looks_like_missing_java(result):
+        raise RuntimeError(f"apksigner failed:\n{result.stderr}")
+    log.info("apksigner could not run (no JRE); using the built-in signer")
+    return False
 
 
 def _looks_like_missing_java(result: subprocess.CompletedProcess[str]) -> bool:
@@ -168,17 +176,11 @@ def _sign_v1(apk_path: str, keystore_path: str, alias: str, password: str) -> No
     )
 
     alias_upper = alias.upper()
-    buf = io.BytesIO()
-    with (
-        zipfile.ZipFile(apk_path, "r") as zin,
-        zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout,
-    ):
+    with rewrite_zip(apk_path, apk_path) as (zin, zout):
         copy_zip_entries(zin, zout, skip=_is_meta_inf)
         zout.writestr("META-INF/MANIFEST.MF", manifest)
         zout.writestr(f"META-INF/{alias_upper}.SF", sf_bytes)
         zout.writestr(f"META-INF/{alias_upper}.RSA", sig_bytes)
-
-    Path(apk_path).write_bytes(buf.getvalue())
 
 
 def _read_signable_entries(zin: zipfile.ZipFile) -> list[tuple[str, bytes]]:
@@ -238,36 +240,35 @@ def _sign_v2(apk_path: str, keystore_path: str, password: str) -> None:
 
     content_digest = _content_digest(contents, central_directory, end_of_central_directory)
 
-    cert_der = cert.public_bytes(serialization.Encoding.DER)
-    signed_data = (
-        _seq([struct.pack("<I", _V2_ALG_RSASSA_PKCS1_SHA256) + _lp(content_digest)])
-        + _seq([cert_der])
-        + _lp(b"")  # no additional attributes
-    )
-
-    signature = private_key.sign(signed_data, padding.PKCS1v15(), hashes.SHA256())
-    public_key_der = cert.public_key().public_bytes(
-        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
-    signer = (
-        _lp(signed_data)
-        + _seq([struct.pack("<I", _V2_ALG_RSASSA_PKCS1_SHA256) + _lp(signature)])
-        + _lp(public_key_der)
-    )
-
-    signers = _seq([signer])
-    pair = struct.pack("<QI", len(signers) + 4, APK_V2_BLOCK_ID) + signers
-    # Both size fields count every byte after the first one — the pairs, the
-    # trailing size field itself and the magic.
-    block_size = len(pair) + 8 + 16
-    signing_block = (
-        struct.pack("<Q", block_size) + pair + struct.pack("<Q", block_size) + APK_SIG_BLOCK_MAGIC
-    )
+    signing_block = _signing_block(private_key, cert, content_digest)
 
     new_eocd = bytearray(end_of_central_directory)
     struct.pack_into("<I", new_eocd, 16, eocd.cd_offset + len(signing_block))
 
     Path(apk_path).write_bytes(contents + signing_block + central_directory + bytes(new_eocd))
+
+
+def _signing_block(
+    private_key: rsa.RSAPrivateKey, cert: x509.Certificate, content_digest: bytes
+) -> bytes:
+    """The APK Signing Block holding a single v2 signer."""
+    algorithm = struct.pack("<I", _V2_ALG_RSASSA_PKCS1_SHA256)
+    signed_data = (
+        _seq([algorithm + _lp(content_digest)])
+        + _seq([cert.public_bytes(serialization.Encoding.DER)])
+        + _lp(b"")  # no additional attributes
+    )
+    signature = private_key.sign(signed_data, padding.PKCS1v15(), hashes.SHA256())
+    public_key_der = cert.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    signers = _seq([_lp(signed_data) + _seq([algorithm + _lp(signature)]) + _lp(public_key_der)])
+
+    pair = struct.pack("<QI", len(signers) + 4, APK_V2_BLOCK_ID) + signers
+    # Both size fields count every byte after the first one — the pairs, the
+    # trailing size field itself and the magic.
+    block_size = struct.pack("<Q", len(pair) + 8 + len(APK_SIG_BLOCK_MAGIC))
+    return block_size + pair + block_size + APK_SIG_BLOCK_MAGIC
 
 
 def _content_digest(*sections: bytes) -> bytes:

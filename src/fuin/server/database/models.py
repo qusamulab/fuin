@@ -1,4 +1,4 @@
-"""SQLite-backed storage for packed APKs, job history, and per-app webhooks.
+"""ORM models for packed APKs, job history, and per-app webhooks.
 
 Uses SQLAlchemy 2.0 ``Mapped[...]`` annotations rather than bare ``Column``
 assignments, so attribute access is typed as the underlying Python value
@@ -17,11 +17,11 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    create_engine,
-    event,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from fuin.axml.constants import UNKNOWN_PACKAGE
 
 
 class Base(DeclarativeBase):
@@ -54,6 +54,15 @@ class App(Base):
     inventory: Mapped[BuildInventory | None] = relationship(passive_deletes=True)
 
     __table_args__ = (Index("ix_apps_created_at", "created_at"),)
+
+    @property
+    def is_production(self) -> bool:
+        return self.release is not None and self.release.channel == "production"
+
+    @property
+    def is_identified(self) -> bool:
+        """Whether the package name is known, so builds can be grouped by it."""
+        return self.package_name not in ("", UNKNOWN_PACKAGE)
 
 
 class BuildRelease(Base):
@@ -159,39 +168,3 @@ class JobRecord(Base):
     app: Mapped[App | None] = relationship(back_populates="jobs")
 
     __table_args__ = (Index("ix_jobs_created_at", "created_at"),)
-
-
-def make_engine(database_url: str):
-    """Build the engine, applying SQLite-specific settings only to SQLite.
-
-    ``check_same_thread`` is a SQLite connect argument; passing it to any other
-    driver is a TypeError, which made FUIN_DATABASE_URL SQLite-only in practice
-    despite being documented as any SQLAlchemy URL.
-    """
-    if not database_url.startswith("sqlite"):
-        return create_engine(database_url)
-
-    engine = create_engine(database_url, connect_args={"check_same_thread": False})
-
-    @event.listens_for(engine, "connect")
-    def _configure_sqlite(dbapi_connection, _record):
-        # WAL lets the progress writes from a pack job proceed while a request
-        # reads; busy_timeout turns the remaining contention into a short wait
-        # instead of an immediate "database is locked".
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA busy_timeout=5000")
-            cursor.execute("PRAGMA foreign_keys=ON")
-        finally:
-            cursor.close()
-
-    return engine
-
-
-def init_db(engine) -> None:
-    """Create tables if they do not exist (for fresh installs / tests).
-
-    Production deployments should rely on Alembic migrations instead.
-    """
-    Base.metadata.create_all(bind=engine)

@@ -26,6 +26,7 @@ from fuin.apk.zip_format import (
     local_header_extent,
     read_central_directory,
 )
+from fuin.contract import is_native_lib
 
 log = logging.getLogger(__name__)
 
@@ -99,11 +100,7 @@ def _alignment_for(entry: CentralDirectoryEntry, alignment: int, so_alignment: i
         # Deflated data is copied to the heap before use, so its position in the
         # archive does not matter.
         return 1
-    if (
-        so_alignment is not None
-        and entry.filename.startswith("lib/")
-        and entry.filename.endswith(".so")
-    ):
+    if so_alignment is not None and is_native_lib(entry.filename):
         return so_alignment
     return alignment
 

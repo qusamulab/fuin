@@ -11,13 +11,12 @@ Strategy (in order):
 import contextlib
 import logging
 import os
-import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
 
 from fuin import config
-from fuin.apk.tools import require_build_tool
+from fuin.apk.tools import require_build_tool, run_tool
 
 log = logging.getLogger(__name__)
 
@@ -52,14 +51,13 @@ def _build_stub_dex() -> bytes:
         )
 
     log.info("building stub AAR with Gradle")
-    result = subprocess.run(
+    # No timeout: a first build downloads Gradle and every dependency.
+    run_tool(
         ["./gradlew", ":app:assembleRelease", "--quiet"],
         cwd=STUB_DIR,
-        capture_output=True,
-        text=True,
+        what="Gradle build",
+        timeout=None,
     )
-    if result.returncode != 0:
-        raise RuntimeError(f"Gradle build failed:\n{result.stderr}")
 
     aar_path = STUB_DIR / "app" / "build" / "outputs" / "aar" / "app-release.aar"
     if not aar_path.is_file():
@@ -88,13 +86,7 @@ def _aar_to_dex(aar_path: str) -> bytes:
 
         out_dir = os.path.join(tmpdir, "dex_out")
         os.makedirs(out_dir)
-        result = subprocess.run(
-            [d8, "--output", out_dir, "--min-api", "24", jar_path],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"d8 failed:\n{result.stderr}")
+        run_tool([d8, "--output", out_dir, "--min-api", "24", jar_path], what="d8", timeout=None)
 
         dex_file = os.path.join(out_dir, "classes.dex")
         if not os.path.exists(dex_file):

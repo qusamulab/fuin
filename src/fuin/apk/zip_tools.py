@@ -1,8 +1,27 @@
 """Low-level ZIP helpers shared by the repack and signing steps."""
 
 import hashlib
+import io
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+
+@contextmanager
+def rewrite_zip(source: str, destination: str) -> Iterator[tuple[zipfile.ZipFile, zipfile.ZipFile]]:
+    """Open ``source`` for reading alongside a new archive for ``destination``.
+
+    The new archive is built in memory and only written once the block succeeds,
+    so the two paths may be the same and a failure leaves the destination alone.
+    """
+    buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(source, "r") as zin,
+        zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout,
+    ):
+        yield zin, zout
+    Path(destination).write_bytes(buf.getvalue())
 
 
 def copy_zip_entries(

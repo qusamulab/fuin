@@ -1,19 +1,20 @@
-"""Read Android App Bundles with Google's bundletool and JDK JAR verification."""
+"""App bundle metadata, read with Google's bundletool.
 
-import base64
+The counterpart of :mod:`fuin.apk.info`, and it returns the same manifest keys.
+"""
+
 import os
 import shutil
 import zipfile
 from pathlib import Path
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes
 from defusedxml import ElementTree
 
 from fuin.apk.tools import run_tool
-from fuin.axml.info import empty_manifest_info
+from fuin.axml.constants import ANDROID_NS
+from fuin.axml.info import COMPONENT_FIELDS, PERMISSION_TAGS, empty_manifest_info
 
-_ANDROID = "{http://schemas.android.com/apk/res/android}"
+_ANDROID = f"{{{ANDROID_NS}}}"
 
 
 def _number(value: str | None) -> int | None:
@@ -41,26 +42,28 @@ def _manifest(xml: str) -> dict:
         info["debuggable"] = {"true": True, "false": False}.get(
             app.get(_ANDROID + "debuggable", "false")
         )
-        for tag in ("activity", "service", "receiver", "provider"):
-            info["activities" if tag == "activity" else tag + "s"] = len(app.findall(tag))
+        for tag, field in COMPONENT_FIELDS.items():
+            info[field] = len(app.findall(tag))
     info["permissions"] = [
         p.attrib[_ANDROID + "name"]
         for p in root
-        if p.tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m")
-        and _ANDROID + "name" in p.attrib
+        if p.tag in PERMISSION_TAGS and _ANDROID + "name" in p.attrib
     ]
     return info
 
 
-def bundle_info(path: str) -> dict:
-    tool = shutil.which("bundletool")
+def _bundletool() -> list[str]:
+    """The command that runs bundletool, preferring an explicitly configured JAR."""
     jar = os.getenv("FUIN_BUNDLETOOL_JAR", "")
     if jar and Path(jar).is_file() and shutil.which("java"):
-        cmd = ["java", "-jar", jar]
-    elif tool:
-        cmd = [tool]
-    else:
-        raise FileNotFoundError("Install bundletool or set FUIN_BUNDLETOOL_JAR and install Java.")
+        return ["java", "-jar", jar]
+    if tool := shutil.which("bundletool"):
+        return [tool]
+    raise FileNotFoundError("Install bundletool or set FUIN_BUNDLETOOL_JAR and install Java.")
+
+
+def bundle_info(path: str) -> dict:
+    cmd = _bundletool()
     arg = f"--bundle={Path(path).resolve()}"
     try:
         with zipfile.ZipFile(path) as archive:
@@ -88,15 +91,3 @@ def bundle_info(path: str) -> dict:
         "file_size_bytes": Path(path).stat().st_size,
         "entry_count": len(names),
     }
-
-
-def bundle_signers(path: str) -> list[tuple[str, str]]:
-    source = Path(__file__).with_name("BundleSigners.java")
-    result = run_tool(["java", "-Xmx256m", str(source), str(Path(path).resolve())], timeout=90)
-    certs = [
-        x509.load_der_x509_certificate(base64.b64decode(line, validate=True))
-        for line in result.stdout.splitlines()
-    ]
-    return [
-        (cert.subject.rfc4514_string(), cert.fingerprint(hashes.SHA256()).hex()) for cert in certs
-    ]

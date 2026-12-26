@@ -4,12 +4,13 @@ import asyncio
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
+from fuin.aab import bundle_info
 from fuin.config import get_settings
-from fuin.reporting.bundle import bundle_info
+from fuin.release import check_signature, release_check
 from fuin.reporting.inventory import inventory, size_report
-from fuin.reporting.release import check_signature, release_check
 from fuin.server import pipeline
 from fuin.server.background import spawn
+from fuin.server.database.repositories import AppRepository
 from fuin.server.deps import Apps, Jobs, get_engine, verify_api_key
 from fuin.server.files import temporary_apk
 from fuin.server.jobs import create_job
@@ -34,63 +35,63 @@ async def analyze_apk_targets(
     check_release: bool = Form(default=False),
 ):
     if (file.filename or "").lower().endswith(".aab"):
-        data = await read_apk_upload(file, bundle=True)
-        with temporary_apk(data, bundle=True) as path:
-            try:
-                info = await asyncio.to_thread(bundle_info, path)
-                contents = await asyncio.to_thread(inventory, path, info)
-            except FileNotFoundError as exc:
-                raise HTTPException(503, str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
-            result = {"bundle": info, "sizes": size_report(contents), "sbom": contents["sbom"]}
-            if check_release:
-                signature = await asyncio.to_thread(check_signature, path)
-                result["release"] = {
-                    **release_check(info, signature),
-                    "artifact": "AAB · base manifest",
-                }
-            return result
+        return await _analyze_bundle(file, check_release=check_release)
 
     apk_bytes = await read_apk_upload(file)
-
     options = pipeline.PackOptions(
         encrypt_native=encrypt_native,
         encrypt_assets=encrypt_assets,
         exclude_files=_parse_exclusions(exclude_files),
     )
-    with temporary_apk(apk_bytes) as tmp_path:
-        targets = await asyncio.to_thread(pipeline.analyze_targets, tmp_path, options)
+    with temporary_apk(apk_bytes) as path:
+        targets = await asyncio.to_thread(pipeline.analyze_targets, path, options)
         if not check_release:
             return targets
-        current = await asyncio.to_thread(pipeline.analyze_apk, tmp_path)
-        signature = await asyncio.to_thread(check_signature, tmp_path)
-        production = await asyncio.to_thread(apps.active, current["package_name"])
-        previous = production or await asyncio.to_thread(apps.latest, current["package_name"])
-        contents = await asyncio.to_thread(inventory, tmp_path, current)
+        return {**targets, **await _review_release(path, apps)}
 
-        def compare_sizes() -> dict:
-            prior = previous.inventory if previous else None
-            return size_report(contents, prior.data if prior else None)
 
-        sizes = await asyncio.to_thread(compare_sizes)
-        settings = get_settings()
-        report = release_check(
-            current,
-            signature,
-            previous.analysis if previous else None,
-            temporary_signing=not all(
-                (settings.keystore_path, settings.keystore_store_pass, settings.keystore_key_pass)
-            ),
-        )
-        report["base_id"] = previous.app_id if previous else None
-        report["baseline"] = "Production" if production else "Latest"
-        return {
-            **targets,
-            "release": report,
-            "sizes": sizes,
-            "sbom": contents["sbom"],
-        }
+async def _analyze_bundle(file: UploadFile, *, check_release: bool) -> dict:
+    data = await read_apk_upload(file, bundle=True)
+    with temporary_apk(data, bundle=True) as path:
+        try:
+            info = await asyncio.to_thread(bundle_info, path)
+            contents = await asyncio.to_thread(inventory, path, info)
+        except FileNotFoundError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        result = {"bundle": info, "sizes": size_report(contents), "sbom": contents["sbom"]}
+        if check_release:
+            signature = await asyncio.to_thread(check_signature, path)
+            result["release"] = {
+                **release_check(info, signature),
+                "artifact": "AAB · base manifest",
+            }
+        return result
+
+
+async def _review_release(path: str, apps: AppRepository) -> dict:
+    """Check an uploaded APK against Production, or the latest build without one."""
+    current = await asyncio.to_thread(pipeline.analyze_apk, path)
+    signature = await asyncio.to_thread(check_signature, path)
+    production = await asyncio.to_thread(apps.active, current["package_name"])
+    previous = production or await asyncio.to_thread(apps.latest, current["package_name"])
+    contents = await asyncio.to_thread(inventory, path, current)
+
+    def compare_sizes() -> dict:
+        prior = previous.inventory if previous else None
+        return size_report(contents, prior.data if prior else None)
+
+    sizes = await asyncio.to_thread(compare_sizes)
+    report = release_check(
+        current,
+        signature,
+        previous.analysis if previous else None,
+        temporary_signing=not get_settings().has_signing_keystore,
+    )
+    report["base_id"] = previous.app_id if previous else None
+    report["baseline"] = "Production" if production else "Latest"
+    return {"release": report, "sizes": sizes, "sbom": contents["sbom"]}
 
 
 @router.post("/pack", response_model=JobAccepted)

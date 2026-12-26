@@ -16,9 +16,17 @@ AXML format (chunk-based):
 import logging
 import re
 import struct
+from itertools import accumulate
 
-from fuin.axml.constants import ANDROID_NS, AXML_FILE_MAGIC, CHUNK_STRING_POOL, TYPE_STRING
+from fuin.axml.constants import (
+    ANDROID_NS,
+    AXML_FILE_MAGIC,
+    CHUNK_STRING_POOL,
+    STRING_POOL_OFFSET,
+    TYPE_STRING,
+)
 from fuin.axml.reader import (
+    POOL_HEADER_SIZE,
     StringPool,
     encode_pool_string_utf16,
     iter_start_elements,
@@ -51,122 +59,91 @@ def patch_axml(data: bytes, original_app_class: str | None) -> tuple[bytes, str]
         log.warning("unexpected AXML magic 0x%08x — trying fallback patcher", magic)
         return _patch_fallback(data, original_app_class)
 
-    sp_offset = 8  # string pool sits right after the file header
-    sp = read_string_pool(data, sp_offset)
-    if sp is None:
+    pool = read_string_pool(data, STRING_POOL_OFFSET)
+    if pool is None:
         # Do not read the chunk type back for the message: a truncated manifest
         # is exactly the case that lands here, and there may be nothing to read.
-        log.warning("no usable string pool at offset %d — fallback", sp_offset)
+        log.warning("no usable string pool at offset %d — fallback", STRING_POOL_OFFSET)
         return _patch_fallback(data, original_app_class)
 
-    sp_chunk_size = sp.chunk_size
-    sp_string_count = sp.string_count
-    sp_style_count = sp.style_count
-    sp_flags = sp.flags
-    is_utf8 = sp.is_utf8
-    offsets_start = sp.offsets_start
-    strings_abs = sp.strings_abs
-    pool = sp.strings
-
-    # --- Find the application class index ---
-    # Strategy 1: look for an exact match of the provided original_app_class
-    # Strategy 2: look for any string matching a known Application class pattern in the pool
-    target_idx: int | None = None
-    found_class: str = ""
-
-    if original_app_class:
-        for i, s in enumerate(pool):
-            # AXML sometimes stores class names with leading dot or slash
-            normalized = s.lstrip("./").replace("/", ".")
-            if normalized == original_app_class or s == original_app_class:
-                target_idx = i
-                found_class = s
-                break
-
+    # Prefer the class the caller named; otherwise look at what <application>
+    # itself points to.
+    target_idx, found_class = _find_class_in_pool(pool, original_app_class)
     if target_idx is None:
-        # Auto-detect: scan XML elements for android:name on <application> tag
-        target_idx, found_class = _find_application_name_attr(data, sp, sp_offset + sp_chunk_size)
-
+        target_idx, found_class = _find_application_name_attr(
+            data, pool, STRING_POOL_OFFSET + pool.chunk_size
+        )
     if target_idx is None:
         log.info("no Application android:name found — manifest left unchanged")
         return data, ""
 
     log.info("replacing pool[%d] %r with stub class", target_idx, found_class)
 
-    # --- Rewrite the string pool with the stub class substituted ---
-    if is_utf8:
+    if pool.is_utf8:
         return _patch_fallback(data, found_class or original_app_class)
 
-    # Build new pool: replace target string, recalculate offsets
-    new_strings: list[bytes] = []
-    for i in range(len(pool)):
-        if i == target_idx:
-            new_strings.append(encode_pool_string_utf16(STUB_CLASS))
-        else:
-            # Copied verbatim to preserve the exact byte layout of every other
-            # entry — the length decoding lives in the reader, not here.
-            str_rel = read_u32(data, offsets_start + i * 4)
-            new_strings.append(raw_pool_entry(data, strings_abs, str_rel, is_utf8))
+    new_chunk = _rebuild_string_pool(data, pool, target_idx, STUB_CLASS)
+    old_end = STRING_POOL_OFFSET + pool.chunk_size
+    result = bytearray(data)
+    result[STRING_POOL_OFFSET:old_end] = new_chunk
+    # The document header records the total file size.
+    struct.pack_into("<I", result, 4, read_u32(data, 4) + len(new_chunk) - pool.chunk_size)
+    return bytes(result), found_class
 
-    # Compute new offsets
-    new_offsets: list[int] = []
-    pos = 0
-    for blob in new_strings:
-        new_offsets.append(pos)
-        pos += len(blob)
 
-    # Style offsets (copy unchanged)
-    styles_blob = b""
-    if sp_style_count > 0:
-        orig_styles_start = read_u32(data, sp_offset + 24)
-        if orig_styles_start:
-            # Style data ends at sp_chunk_size from sp_offset
-            orig_styles_abs = sp_offset + orig_styles_start
-            styles_blob = data[orig_styles_abs : sp_offset + sp_chunk_size]
+def _rebuild_string_pool(data: bytes, pool: StringPool, index: int, replacement: str) -> bytes:
+    """Lay out the string-pool chunk again with one UTF-16 entry replaced."""
+    # Every other entry is copied verbatim to preserve its exact byte layout —
+    # the length decoding lives in the reader, not here.
+    strings = [
+        encode_pool_string_utf16(replacement)
+        if i == index
+        else raw_pool_entry(
+            data, pool.strings_abs, read_u32(data, pool.offsets_start + i * 4), pool.is_utf8
+        )
+        for i in range(pool.string_count)
+    ]
+    # Each entry starts where the previous ones end.
+    offsets = [0, *accumulate(len(entry) for entry in strings)][: pool.string_count]
 
-    # Assemble new string pool chunk
-    new_strings_blob = b"".join(new_strings)
-    new_sp_strings_start = 28 + sp_string_count * 4 + sp_style_count * 4
-    new_sp_size = new_sp_strings_start + len(new_strings_blob) + len(styles_blob)
-    # Keep 4-byte aligned
-    if new_sp_size % 4:
-        padding = 4 - (new_sp_size % 4)
-        new_strings_blob += b"\x00" * padding
-        new_sp_size += padding
+    style_offsets = b""
+    styles = b""
+    if pool.style_count > 0:
+        style_offsets_start = pool.offsets_start + pool.string_count * 4
+        style_offsets = data[style_offsets_start : style_offsets_start + pool.style_count * 4]
+        styles_start = read_u32(data, STRING_POOL_OFFSET + 24)
+        if styles_start:
+            # Style data runs from there to the end of the chunk.
+            styles = data[STRING_POOL_OFFSET + styles_start : STRING_POOL_OFFSET + pool.chunk_size]
 
-    # ResStringPool_header is 7 u32s (28 bytes).
-    new_sp_header = struct.pack(
+    strings_start = POOL_HEADER_SIZE + (pool.string_count + pool.style_count) * 4
+    strings_blob = b"".join(strings)
+    # Chunks are 4-byte aligned.
+    strings_blob += b"\x00" * (-(strings_start + len(strings_blob) + len(styles)) % 4)
+
+    header = struct.pack(
         "<IIIIIII",
         CHUNK_STRING_POOL,
-        new_sp_size,
-        sp_string_count,
-        sp_style_count,
-        sp_flags,
-        new_sp_strings_start,
-        (new_sp_strings_start + len(new_strings_blob)) if sp_style_count else 0,
+        strings_start + len(strings_blob) + len(styles),
+        pool.string_count,
+        pool.style_count,
+        pool.flags,
+        strings_start,
+        strings_start + len(strings_blob) if pool.style_count else 0,
     )
+    offsets_blob = struct.pack(f"<{pool.string_count}I", *offsets)
+    return header + offsets_blob + style_offsets + strings_blob + styles
 
-    new_offsets_blob = struct.pack(f"<{sp_string_count}I", *new_offsets)
-    style_offsets_blob = b""
-    if sp_style_count > 0:
-        style_offsets_start = offsets_start + sp_string_count * 4
-        style_offsets_blob = data[style_offsets_start : style_offsets_start + sp_style_count * 4]
 
-    new_sp_chunk = (
-        new_sp_header + new_offsets_blob + style_offsets_blob + new_strings_blob + styles_blob
-    )
-
-    # Patch file size in document header
-    old_file_size = read_u32(data, 4)
-    new_file_size = old_file_size + len(new_sp_chunk) - sp_chunk_size
-
-    result = bytearray(data)
-    # Replace string pool chunk
-    result[sp_offset : sp_offset + sp_chunk_size] = new_sp_chunk
-    # Update file size in header
-    struct.pack_into("<I", result, 4, new_file_size)
-
-    return bytes(result), found_class
+def _find_class_in_pool(pool: StringPool, class_name: str | None) -> tuple[int | None, str]:
+    """Find the pool entry naming ``class_name``, as ``(index, stored_string)``."""
+    if class_name:
+        for i, stored in enumerate(pool.strings):
+            # AXML sometimes stores class names with leading dot or slash
+            normalized = stored.lstrip("./").replace("/", ".")
+            if class_name in (normalized, stored):
+                return i, stored
+    return None, ""
 
 
 def _find_application_name_attr(

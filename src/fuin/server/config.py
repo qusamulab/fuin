@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from fuin.config import env_int
-from fuin.reporting.release import normalize_cert
+from fuin.release import normalize_cert
 
 
 @dataclass(frozen=True, slots=True)
