@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 from fuin.reporting.inventory import inventory
 from fuin.server.config import get_server_settings
 from fuin.server.database import App, BuildInventory
+from fuin.server.database.repositories import AppRepository, JobRepository
 from fuin.server.files import temporary_apk
 from fuin.server.jobs import Job, JobStatus
 from fuin.server.pipeline import PackOptions, analyze_apk, run_pipeline
-from fuin.server.repositories import AppRepository, JobRepository
 from fuin.server.schemas import PackedApp
 from fuin.server.services import webhook_service
 

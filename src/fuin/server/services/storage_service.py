@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from fuin.server.repositories import AppRepository
+from fuin.server.database.repositories import AppRepository
 
 
 def storage_usage(apps: AppRepository) -> dict:

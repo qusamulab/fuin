@@ -47,8 +47,11 @@ The core packer is grouped by concern rather than kept flat:
 |---|---|
 | `axml/` | Android Binary XML, byte level only — no ZIP, no filesystem |
 | `apk/` | ZIP I/O, signing, alignment, the Android SDK toolchain |
+| `aab/` | Android App Bundles: metadata and signers |
 | `encryption/` | AES, DEX strings, native libraries, assets |
-| `reporting/` | Read-only views: analysis and the pack diff |
+| `reporting/` | Read-only views: encryption targets, size and SBOM inventory, the pack diff |
+| `release/` | Whether a build is fit to release: signers, policy checks, comparison, device test |
+| `cli/` | The `fuin-pack` command: arguments, handlers and terminal output |
 | `contract.py` | The asset paths and entry selectors shared with the Kotlin stub |
 
 Within `apk/`, `zip_format.py` parses raw ZIP records (EOCD, central directory,
@@ -56,7 +59,8 @@ local headers) and `zip_tools.py` works through `zipfile`. Alignment and v2
 signing both need the former, because `zipfile` will not tell you where the
 central directory physically sits.
 
-Dependencies run downward only: `packer.py` → `apk/` → `axml/`. If you find yourself
+Dependencies run downward only: `packer.py` → `apk/` → `axml/`, and
+`release/` → `aab/` → `apk/`. If you find yourself
 importing `apk` from `axml`, the code probably belongs on the other side of that line.
 
 `src/fuin/assets/stub.dex` is committed and ships inside the wheel. That is why
@@ -71,17 +75,19 @@ Register new stylesheets directly in the HTML so the asset tests can follow them
 | Change | Where to start under `static/js/` |
 |---|---|
 | Initialization, authenticated requests, formatting | `app.js`, `api.js`, `ui.js` |
-| File selection and release checks | `pack/analysis.js` and `pack/checks.js` |
+| File selection and release checks | `pack/analysis.js` and `checks.js` |
 | Job submission, progress and results | `pack/job.js` and `pack/progress.js` |
 | Search, paging, button events and card markup | `history/list.js` and `history/card.js` |
-| Release review, charts and QR sharing | `history/release.js`, `insights.js` and `share.js` |
+| Review tabs, promotion, charts and QR sharing | `history/review.js`, `history/release.js`, `insights.js` and `history/sharing.js` |
+| Stage and launch badges | `history/badges.js` |
+| The page a shared link opens | `share.js` |
 | Package settings | `pack/preset.js` |
 | Favorites, notes and tags | `history/annotations.js` |
 | Comparing builds and storage usage | `history/comparison.js` and `history/storage.js` |
 | Mapping uploads and crash reports | `history/mapping.js` |
 
-Keep HTTP routes in `routers/`, database queries in `repositories.py` and
-multi-step updates in `services/`. Release checks in `reporting/release.py`
+Keep HTTP routes in `routers/`, models and queries in `database/` and
+multi-step updates in `services/`. Release checks in `fuin/release/`
 are shared between the CLI and the server and must work without server extras.
 
 The server serves native ES modules directly. There is no frontend build step or
@@ -128,16 +134,26 @@ tests/
 │   ├── axml.py          # hand-rolled binary AXML
 │   └── apk.py           # minimal APK (ZIP)
 ├── conftest.py          # fixtures only
-├── test_analysis.py     # selection and uncompressed coverage
-├── test_cli.py          # CLI preview versus actual packed entries
-├── test_release.py      # comparison, release policies and exit codes
-├── test_apk.py          # injection + alignment, including the pure-Python aligner
-├── test_axml_malformed.py  # untrusted-manifest handling
-├── test_crypto.py
-├── test_manifest.py
-├── test_pipeline.py     # end-to-end pack
-├── test_signing.py      # v1/v2 signing, cert fingerprint
-├── test_string_encrypt.py
+├── test_cli.py          # preview versus packed entries, release exit codes, bundles
+├── apk/
+│   ├── test_repack.py   # stub and asset injection
+│   ├── test_manifest.py # manifest patching inside an APK
+│   ├── test_zipalign.py # alignment, including the pure-Python aligner
+│   └── test_signing.py  # v1/v2 signing, cert fingerprint
+├── axml/
+│   ├── test_info.py     # manifest attributes
+│   └── test_malformed.py # untrusted-manifest handling
+├── encryption/
+│   ├── test_aes.py
+│   └── test_dex_strings.py
+├── release/
+│   ├── test_checks.py   # release policies
+│   ├── test_comparison.py
+│   ├── test_device.py   # ADB launch test
+│   └── test_signers.py  # debug certificates and signer pinning
+├── reporting/
+│   ├── test_analyze.py  # selection and uncompressed coverage
+│   └── test_inventory.py # sizes and SBOM
 └── server/
     ├── conftest.py      # isolated storage, public and authenticated clients
     ├── test_apps.py     # app search and pagination
@@ -146,6 +162,8 @@ tests/
     ├── test_jobs.py     # SSE subscribers, reconnect and disconnect
     ├── test_job_status.py # REST status and recovery after restart
     ├── test_pack.py     # analysis, packing and progress through completion
+    ├── test_pipeline.py # end-to-end pack
+    ├── test_releases.py # channels, presets, sharing and device reports
     ├── test_ui.py       # public page and module imports
     └── test_webhooks.py # webhook target validation
 ```
@@ -161,6 +179,9 @@ broken for exactly that reason.
 Call `_zipalign_py` / `_sign_v1` / `_sign_v2` directly when the fallback is what
 you mean to test, and gate any test of the real binaries on
 `find_build_tool(...) is None`.
+
+Tests mirror the package layout: `src/fuin/apk/zipalign.py` is covered by
+`tests/apk/test_zipalign.py`.
 
 Builders live in `tests/fixtures/` rather than `conftest.py` on purpose: pytest
 treats conftest specially, and importing helpers from it leaks that into anything
@@ -199,7 +220,7 @@ sites downstream.
 
 ## Database migrations
 
-Models live in `src/fuin/server/database.py`; migrations in `migrations/versions/`.
+Models live in `src/fuin/server/database/models.py`; migrations in `migrations/versions/`.
 
 ```bash
 uv run alembic revision --autogenerate -m "describe the change"

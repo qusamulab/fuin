@@ -35,7 +35,17 @@ from fastapi.staticfiles import StaticFiles
 
 from fuin.server.config import validate_server_config
 from fuin.server.deps import get_engine
-from fuin.server.routers import app_files, apps, jobs, pack, releases, sharing, ui
+from fuin.server.routers import (
+    app_files,
+    apps,
+    insights,
+    jobs,
+    pack,
+    presets,
+    releases,
+    sharing,
+    ui,
+)
 from fuin.server.routers.ui import STATIC_DIR
 from fuin.server.services.cleanup_service import cleanup_old_records, fail_stranded_jobs
 
@@ -74,6 +84,8 @@ app.include_router(jobs.router)
 app.include_router(apps.router)
 app.include_router(app_files.router)
 app.include_router(releases.router)
+app.include_router(insights.router)
+app.include_router(presets.router)
 app.include_router(sharing.router)
 
 

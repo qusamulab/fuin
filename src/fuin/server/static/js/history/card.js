@@ -1,5 +1,6 @@
-import { buildTools, stageLabel, launchBadge } from "./release.js";
-import { escHtml, fmtSize, renderPermsHtml, renderSdkBadge } from "../ui.js";
+import { launchBadge, stageLabel } from "./badges.js";
+import { buildTools } from "./review.js";
+import { escHtml, fmtSize, infoCell, renderPermsHtml, renderSdkBadge } from "../ui.js";
 
 export function renderAppCard(app) {
   const { analysis, app_id, package_name, apk_signature, created_at } = app;
@@ -89,24 +90,9 @@ function renderMetadata(info) {
     .map(name => `${escHtml(info[name] || 0)} ${name}`).join(" · ");
   return `
     <div class="info-grid">
-      <div class="info-cell">
-        <div class="ic-label">Version</div>
-        <div class="ic-val">${escHtml(info.version_name || "—")}</div>
-      </div>
-      <div class="info-cell">
-        <div class="ic-label">SDK</div>
-        <div class="ic-val">
-          ${renderSdkBadge(info.min_sdk, "min") || "—"}
-          ${renderSdkBadge(info.target_sdk, "target")}
-        </div>
-      </div>
-      <div class="info-cell">
-        <div class="ic-label">Components</div>
-        <div class="ic-val">${components}</div>
-      </div>
-      <div class="info-cell">
-        <div class="ic-label">DEX</div>
-        <div class="ic-val">${escHtml((info.dex_files || []).join(", ") || "—")}</div>
-      </div>
+      ${infoCell("Version", escHtml(info.version_name || "—"))}
+      ${infoCell("SDK", `${renderSdkBadge(info.min_sdk, "min") || "—"} ${renderSdkBadge(info.target_sdk, "target")}`)}
+      ${infoCell("Components", components)}
+      ${infoCell("DEX", escHtml((info.dex_files || []).join(", ") || "—"))}
     </div>`;
 }

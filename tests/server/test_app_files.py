@@ -109,7 +109,7 @@ def test_negative_retention_cannot_delete_all_history(monkeypatch, stored_app):
 def test_concurrent_mapping_change_wins_over_stale_request(client, stored_app, tmp_path, operation):
     from io import BytesIO
 
-    from fuin.server.repositories import AppChangedError, AppRepository
+    from fuin.server.database.repositories import AppChangedError, AppRepository
     from fuin.server.services.app_service import delete_apps, save_mapping
 
     with Session(get_engine()) as session:

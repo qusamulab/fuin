@@ -13,16 +13,19 @@ export function apiFetch(url, options = {}) {
   });
 }
 
+export function saveBlob(blob, filename) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
 export async function downloadFile(url, filename) {
   try {
     const res = await apiFetch(url);
     if (!res.ok) { alert("Download failed: " + res.statusText); return; }
-    const blob = await res.blob();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    saveBlob(await res.blob(), filename);
   } catch (err) { alert("Download error: " + err.message); }
 }
 

@@ -3,7 +3,7 @@ import { packOptions } from "./preset.js";
 import { getSelectedFile } from "./analysis.js";
 import { refreshApps, reviewBuild } from "../history/list.js";
 import { showProgress, showProgressError, updateProgress } from "./progress.js";
-import { escHtml, fmtSize, renderPermsHtml, renderSdkBadge } from "../ui.js";
+import { escHtml, fmtSize, infoCell, renderPermsHtml, renderSdkBadge } from "../ui.js";
 
 function resetPackButton() {
   document.getElementById("file-input").disabled = false;
@@ -66,57 +66,37 @@ export async function startPack() {
   };
 }
 
-function showResult(result) {
-  const a = result.analysis || {};
-  const card = document.getElementById("result-card");
-
-  const dexInfo = a.dex_count > 1
-    ? `${a.dex_count} DEX files (multidex)` : `${a.dex_count || 1} DEX file`;
-
-  const permsHtml = renderPermsHtml(a.permissions || []);
-
-  // Pack report info
-  const report = result.report;
-  const reportHtml = report ? `
+function renderReport({ size, encrypted_targets: targets, injected_assets: assets }) {
+  const sign = size.delta_percent > 0 ? "+" : "";
+  return `
     <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
       <div style="font-size:11px;color:var(--muted);text-transform:uppercase;margin-bottom:8px">Pack Report</div>
       <div class="info-grid">
-        <div class="info-cell">
-          <div class="ic-label">Size Change</div>
-          <div class="ic-val">${fmtSize(report.size.before)} → ${fmtSize(report.size.after)} (${report.size.delta_percent > 0 ? '+' : ''}${report.size.delta_percent}%)</div>
-        </div>
-        <div class="info-cell">
-          <div class="ic-label">Encrypted</div>
-          <div class="ic-val">${report.encrypted_targets.count} DEX + ${report.injected_assets.length} assets</div>
-        </div>
+        ${infoCell("Size Change", `${fmtSize(size.before)} → ${fmtSize(size.after)} (${sign}${size.delta_percent}%)`)}
+        ${infoCell("Encrypted", `${targets.count} DEX + ${assets.length} assets`)}
       </div>
-    </div>` : '';
+    </div>`;
+}
+
+function showResult(result) {
+  const info = result.analysis || {};
+  const card = document.getElementById("result-card");
+  const dexInfo = info.dex_count > 1
+    ? `${info.dex_count} DEX files (multidex)` : `${info.dex_count || 1} DEX file`;
+  const sdk = `<span style="display:flex;gap:6px;flex-wrap:wrap">
+    ${renderSdkBadge(info.min_sdk, "min") || '<span style="color:var(--muted)">—</span>'}
+    ${renderSdkBadge(info.target_sdk, "target")}</span>`;
 
   card.innerHTML = `
     <h3>✓ Packing complete</h3>
     <div class="info-grid">
-      <div class="info-cell">
-        <div class="ic-label">Package</div>
-        <div class="ic-val">${escHtml(result.package_name)}</div>
-      </div>
-      <div class="info-cell">
-        <div class="ic-label">Version</div>
-        <div class="ic-val">${escHtml(a.version_name || '—')}</div>
-      </div>
-      <div class="info-cell">
-        <div class="ic-label">SDK</div>
-        <div class="ic-val" style="display:flex;gap:6px;flex-wrap:wrap">
-          ${renderSdkBadge(a.min_sdk, 'min') || '<span style="color:var(--muted)">—</span>'}
-          ${renderSdkBadge(a.target_sdk, 'target')}
-        </div>
-      </div>
-      <div class="info-cell">
-        <div class="ic-label">DEX</div>
-        <div class="ic-val">${escHtml(dexInfo)}</div>
-      </div>
+      ${infoCell("Package", escHtml(result.package_name))}
+      ${infoCell("Version", escHtml(info.version_name || "—"))}
+      ${infoCell("SDK", sdk)}
+      ${infoCell("DEX", escHtml(dexInfo))}
     </div>
-    ${permsHtml}
-    ${reportHtml}
+    ${renderPermsHtml(info.permissions || [])}
+    ${result.report ? renderReport(result.report) : ""}
     ${metaRow("SHA-256", result.apk_signature.substring(0, 32) + "…")}
     <button class="btn-sm" data-review-result>Review build</button>
     <button class="download-btn" data-download-result>

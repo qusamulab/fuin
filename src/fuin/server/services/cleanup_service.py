@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from fuin.server.config import get_server_settings
-from fuin.server.repositories import AppRepository, JobRepository
+from fuin.server.database.repositories import AppRepository, JobRepository
 from fuin.server.services.app_service import delete_apps
 
 log = logging.getLogger(__name__)

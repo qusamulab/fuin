@@ -57,8 +57,8 @@ def run_tool(
     carrying the tool's stderr. Pass ``check=False`` when the caller needs to
     inspect the failure itself — e.g. to fall back to a pure-Python path.
 
-    A timeout is always applied: these are third-party binaries handling
-    attacker-supplied archives, and without one a hang is unrecoverable.
+    A timeout applies unless explicitly disabled: these are third-party binaries
+    handling attacker-supplied archives, and without one a hang is unrecoverable.
     """
     name = what or Path(argv[0]).name
     try:

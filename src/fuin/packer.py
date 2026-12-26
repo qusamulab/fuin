@@ -72,28 +72,50 @@ class PackResult:
     original_app_class: str
 
 
-def _pack_extra_dex(apk_path: str, key: bytes) -> bytes | None:
-    """Bundle classes2.dex, classes3.dex, ... into a ZIP, then encrypt as one blob."""
-    with zipfile.ZipFile(apk_path, "r") as z:
-        extra = {name: z.read(name) for name in sorted(z.namelist()) if EXTRA_DEX_RE.match(name)}
-    if not extra:
-        return None
+@dataclass(frozen=True, slots=True)
+class _EncryptedDex:
+    primary: bytes
+    extra: bytes | None
+    string_key: bytes | None
 
-    inner_buf = io.BytesIO()
-    with zipfile.ZipFile(inner_buf, "w", zipfile.ZIP_STORED) as inner_zip:
-        for name, data in extra.items():
-            inner_zip.writestr(name, data)
-    return encrypt_blob(inner_buf.getvalue(), key)
+
+def _require_primary_dex(apk_path: str) -> None:
+    with zipfile.ZipFile(apk_path, "r") as z:
+        if PRIMARY_DEX not in z.namelist():
+            raise ValueError(f"APK does not contain {PRIMARY_DEX}")
+
+
+def _encrypt_dex_files(apk_path: str, key: bytes, *, encrypt_strings: bool) -> _EncryptedDex:
+    with zipfile.ZipFile(apk_path, "r") as z:
+        primary = z.read(PRIMARY_DEX)
+        extra = {name: z.read(name) for name in sorted(z.namelist()) if EXTRA_DEX_RE.match(name)}
+
+    string_key = None
+    if encrypt_strings:
+        primary, string_key = encrypt_dex_strings(primary, key)
+        log.info("applied string encryption to classes.dex")
+
+    return _EncryptedDex(
+        primary=encrypt_blob(primary, key),
+        extra=_bundle_extra_dex(extra, key) if extra else None,
+        string_key=string_key,
+    )
+
+
+def _bundle_extra_dex(dex_files: dict[str, bytes], key: bytes) -> bytes:
+    """Bundle classes2.dex, classes3.dex, ... into a ZIP, then encrypt as one blob."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as bundle:
+        for name, data in dex_files.items():
+            bundle.writestr(name, data)
+    encrypted = encrypt_blob(buf.getvalue(), key)
+    log.info("multidex: packed extra DEX bundle (%d bytes)", len(encrypted))
+    return encrypted
 
 
 def _resolve(explicit: bool | None, fallback: bool) -> bool:
     """Return ``explicit`` unless it was left unset, in which case ``fallback``."""
     return fallback if explicit is None else explicit
-
-
-def _keystore_was_configured(options: PackOptions, settings: config.Settings) -> bool:
-    """Whether the caller supplied a keystore, rather than getting the debug one."""
-    return bool(options.keystore_path or settings.keystore_path)
 
 
 def _cert_fingerprint(ks: keystore.Keystore, *, configured: bool) -> bytes | None:
@@ -123,6 +145,51 @@ def _build_security_policy(options: PackOptions, settings: config.Settings) -> b
     return json.dumps({"root_detection": root, "emulator_detection": emu}).encode()
 
 
+def _build_assets(
+    apk_path: str,
+    key: bytes,
+    dex: _EncryptedDex,
+    ks: keystore.Keystore,
+    options: PackOptions,
+    settings: config.Settings,
+    stub_dex: bytes,
+) -> InjectedAssets:
+    """Encrypt the selected entries of ``apk_path`` and gather all the stub needs."""
+    cert_fingerprint = _cert_fingerprint(
+        ks, configured=bool(options.keystore_path or settings.keystore_path)
+    )
+    excluded = set(options.exclude_files)
+    native = (
+        encrypt_native_libs(apk_path, key, exclude_files=excluded)
+        if options.encrypt_native
+        else None
+    )
+    resources = (
+        encrypt_resources(apk_path, key, exclude_files=excluded) if options.encrypt_assets else None
+    )
+    return InjectedAssets(
+        stub_dex=stub_dex,
+        encrypted_extra_dex=dex.extra,
+        cert_fingerprint=cert_fingerprint,
+        security_policy=_build_security_policy(options, settings),
+        string_key=dex.string_key,
+        encrypted_libs=native.blobs if native else {},
+        native_lib_manifest=native.index if native else None,
+        encrypted_resources=resources.blobs if resources else {},
+        res_map=resources.index if resources else None,
+        strip_names=frozenset().union(*(e.strip_names for e in (native, resources) if e)),
+    )
+
+
+def _require_valid_signature(apk_path: str) -> None:
+    if not verify_apk_signature(apk_path):
+        raise RuntimeError(
+            "verify_signature is enabled but apksigner was not found. "
+            "Install Android build-tools or disable verification."
+        )
+    log.info("verified APK signature with apksigner")
+
+
 def pack_apk(
     input_apk: str,
     output_apk: str,
@@ -146,17 +213,15 @@ def pack_apk(
     stub_dex = get_stub_dex()
     log.debug("stub.dex size: %d bytes", len(stub_dex))
 
-    with zipfile.ZipFile(input_apk, "r") as z:
-        if PRIMARY_DEX not in z.namelist():
-            raise ValueError(f"APK does not contain {PRIMARY_DEX}")
+    _require_primary_dex(input_apk)
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        step1 = os.path.join(tmpdir, "step1_manifest.apk")
-        step2 = os.path.join(tmpdir, "step2_injected.apk")
-        step3 = os.path.join(tmpdir, "step3_aligned.apk")
+        patched = os.path.join(tmpdir, "step1_manifest.apk")
+        injected = os.path.join(tmpdir, "step2_injected.apk")
+        aligned = os.path.join(tmpdir, "step3_aligned.apk")
 
         _progress("patching_manifest", 20)
-        found_class = patch_manifest(input_apk, step1, options.app_class)
+        found_class = patch_manifest(input_apk, patched, options.app_class)
         strict = _resolve(options.strict_manifest_patch, settings.strict_manifest_patch)
         if strict and not found_class:
             raise ValueError(
@@ -167,67 +232,28 @@ def pack_apk(
         ks = keystore.resolve(options, settings, tmpdir)
 
         _progress("encrypting_dex", 40)
-        with zipfile.ZipFile(input_apk, "r") as z:
-            dex_data = z.read(PRIMARY_DEX)
-
         key = generate_key()
-        string_key = None
-        if _resolve(options.encrypt_strings, settings.encrypt_strings):
-            dex_data, string_key = encrypt_dex_strings(dex_data, key)
-            log.info("applied string encryption to classes.dex")
-
-        encrypted = encrypt_blob(dex_data, key)
-        encrypted_extra = _pack_extra_dex(input_apk, key)
-        if encrypted_extra:
-            log.info("multidex: packed extra DEX bundle (%d bytes)", len(encrypted_extra))
+        dex = _encrypt_dex_files(
+            input_apk,
+            key,
+            encrypt_strings=_resolve(options.encrypt_strings, settings.encrypt_strings),
+        )
 
         _progress("injecting", 60)
-
-        cert_fp = _cert_fingerprint(ks, configured=_keystore_was_configured(options, settings))
-        security_policy = _build_security_policy(options, settings)
-
-        exclude = set(options.exclude_files)
-        native = (
-            encrypt_native_libs(step1, key, exclude_files=exclude)
-            if options.encrypt_native
-            else None
-        )
-        resources = (
-            encrypt_resources(step1, key, exclude_files=exclude) if options.encrypt_assets else None
-        )
-
-        assets = InjectedAssets(
-            stub_dex=stub_dex,
-            encrypted_extra_dex=encrypted_extra,
-            cert_fingerprint=cert_fp,
-            security_policy=security_policy,
-            string_key=string_key,
-            encrypted_libs=native.blobs if native else {},
-            native_lib_manifest=native.index if native else None,
-            encrypted_resources=resources.blobs if resources else {},
-            res_map=resources.index if resources else None,
-            strip_names=(native.strip_names if native else frozenset())
-            | (resources.strip_names if resources else frozenset()),
-        )
-
-        inject_encrypted_dex(step1, encrypted, key, found_class or "", step2, assets)
+        assets = _build_assets(patched, key, dex, ks, options, settings, stub_dex)
+        inject_encrypted_dex(patched, dex.primary, key, found_class, injected, assets)
 
         _progress("aligning", 75)
-        zipalign(step2, step3)
+        zipalign(injected, aligned)
 
         _progress("signing", 85)
-        sign_apk(step3, ks.path, ks.alias, ks.store_pass, ks.key_pass)
-
+        sign_apk(aligned, ks.path, ks.alias, ks.store_pass, ks.key_pass)
         if _resolve(options.verify_signature, settings.verify_signature):
-            if not verify_apk_signature(step3):
-                raise RuntimeError(
-                    "verify_signature is enabled but apksigner was not found. "
-                    "Install Android build-tools or disable verification."
-                )
-            log.info("verified APK signature with apksigner")
+            _require_valid_signature(aligned)
 
-        shutil.copy(step3, output_apk)
+        shutil.copy(aligned, output_apk)
 
-    sha = sha256_file(output_apk)
     log.info("done: %s", output_apk)
-    return PackResult(output_path=output_apk, sha256=sha, original_app_class=found_class or "")
+    return PackResult(
+        output_path=output_apk, sha256=sha256_file(output_apk), original_app_class=found_class
+    )

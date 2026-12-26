@@ -1,4 +1,4 @@
-import { countLabel, escHtml } from "../ui.js";
+import { countLabel, escHtml } from "./ui.js";
 
 export function renderChecks(report) {
   const labels = { pass: "Pass", warning: "Review", error: "Error", skipped: "Skipped" };

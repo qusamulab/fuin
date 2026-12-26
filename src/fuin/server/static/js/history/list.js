@@ -1,5 +1,5 @@
 import { keyEditor } from "../ui.js";
-import { openTool } from "./release.js";
+import { openTool } from "./review.js";
 import { apiFetch, downloadApp, downloadFile, getKey, request } from "../api.js";
 import { renderAppCard } from "./card.js";
 import { clearComparison, compareBuild, updateCompareButtons } from "./comparison.js";

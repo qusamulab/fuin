@@ -9,7 +9,7 @@ import logging
 import os
 import zipfile
 
-from fuin.axml.constants import MANIFEST_NAME
+from fuin.axml.constants import MANIFEST_NAME, UNKNOWN_PACKAGE
 from fuin.axml.info import empty_manifest_info, parse_manifest
 from fuin.axml.reader import fallback_package_name
 from fuin.contract import DEX_NAME_RE
@@ -34,7 +34,7 @@ def get_apk_info(apk_path: str) -> dict:
             axml = z.read(MANIFEST_NAME) if MANIFEST_NAME in names else b""
     except (OSError, zipfile.BadZipFile) as exc:
         log.warning("failed to read APK %s: %s", apk_path, exc)
-        info["package_name"] = "unknown"
+        info["package_name"] = UNKNOWN_PACKAGE
         info["error"] = str(exc)
         names, axml = [], b""
     else:
@@ -46,6 +46,6 @@ def get_apk_info(apk_path: str) -> dict:
     info["file_size_bytes"] = os.path.getsize(apk_path) if os.path.exists(apk_path) else 0
 
     if not info["package_name"]:
-        info["package_name"] = fallback_package_name(axml) if axml else "unknown"
+        info["package_name"] = fallback_package_name(axml) if axml else UNKNOWN_PACKAGE
 
     return info

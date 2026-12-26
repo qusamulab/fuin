@@ -5,11 +5,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
+from fuin.release import compare_builds
 from fuin.reporting.inventory import size_report
-from fuin.reporting.release import compare_builds
 from fuin.server.config import get_server_settings
+from fuin.server.database.repositories import AppChangedError
 from fuin.server.deps import Apps, CurrentApp, verify_api_key
-from fuin.server.repositories import AppChangedError
+from fuin.server.errors import conflict_on
 from fuin.server.schemas import AppInfo, BuildDetails, Stage, StatusResponse
 from fuin.server.services import app_service
 from fuin.server.services.storage_service import storage_usage
@@ -62,10 +63,8 @@ def storage(apps: Apps) -> dict:
 
 @router.patch("/{app_id}")
 def edit_build(entry: CurrentApp, apps: Apps, details: BuildDetails) -> AppInfo:
-    try:
+    with conflict_on(AppChangedError, detail="Build changed. Refresh and retry."):
         return app_service.edit_build(entry, apps, details)
-    except AppChangedError as exc:
-        raise HTTPException(409, "Build changed. Refresh and retry.") from exc
 
 
 @router.get("/{app_id}/compare")
@@ -76,7 +75,7 @@ def compare(entry: CurrentApp, apps: Apps, base_id: str) -> dict:
     if (
         base_id == entry.app_id
         or base.package_name != entry.package_name
-        or entry.package_name in ("", "unknown")
+        or not entry.is_identified
     ):
         raise HTTPException(422, "Choose two different builds of the same package.")
     sizes = (
@@ -95,14 +94,12 @@ def compare(entry: CurrentApp, apps: Apps, base_id: str) -> dict:
 
 @router.delete("/{app_id}", response_model=StatusResponse)
 def delete_app(entry: CurrentApp, apps: Apps):
-    if entry.release and entry.release.channel == "production":
+    if entry.is_production:
         raise HTTPException(
             409, "Promote a replacement before deleting the current Production build."
         )
     app_id = entry.app_id
-    try:
+    with conflict_on(AppChangedError, detail="App changed. Refresh and retry."):
         app_service.delete_apps(apps, [entry])
-    except AppChangedError as exc:
-        raise HTTPException(status_code=409, detail="App changed. Refresh and retry.") from exc
     log.info("deleted app_id=%s", app_id)
     return StatusResponse(status="deleted")

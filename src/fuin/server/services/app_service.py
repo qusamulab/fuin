@@ -11,8 +11,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
 from fuin.server.database import App, BuildAnnotation
-from fuin.server.files import try_unlink
-from fuin.server.repositories import AppChangedError, AppRepository
+from fuin.server.database.repositories import AppChangedError, AppRepository
+from fuin.server.database.timestamps import to_iso_utc
+from fuin.server.files import existing_file, try_unlink
 from fuin.server.schemas import AppInfo, BuildDetails, Stage
 
 
@@ -51,14 +52,12 @@ def app_info(app: App) -> AppInfo:
     return AppInfo(
         launch_passed=app.launch.passed if app.launch else None,
         stage=cast(Stage, (release.channel or "archived") if release else "development"),
-        published_at=release.published_at.isoformat() + "Z"
-        if release and release.published_at
-        else None,
+        published_at=to_iso_utc(release.published_at) if release and release.published_at else None,
         app_id=app.app_id,
         package_name=app.package_name,
         apk_signature=app.apk_signature,
         analysis=app.analysis,
-        has_mapping=bool(app.mapping_path and Path(app.mapping_path).is_file()),
+        has_mapping=existing_file(app.mapping_path) is not None,
         created_at=app.created_at.isoformat() if app.created_at else None,
         tags=annotation.tags.split(",") if annotation and annotation.tags else [],
         note=annotation.note if annotation else "",
@@ -71,11 +70,12 @@ def edit_build(entry: App, apps: AppRepository, details: BuildDetails) -> AppInf
     if not entry.annotation:
         entry.annotation = BuildAnnotation()
     annotation = entry.annotation
-    if "tags" in details.model_fields_set:
+    supplied = details.model_fields_set
+    if "tags" in supplied:
         annotation.tags = ",".join(details.tags)
-    if "note" in details.model_fields_set:
+    if "note" in supplied:
         annotation.note = details.note
-    if "favorite" in details.model_fields_set:
+    if "favorite" in supplied:
         annotation.favorite = details.favorite
     try:
         apps.session.flush()

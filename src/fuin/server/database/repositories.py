@@ -7,7 +7,12 @@ from itertools import batched
 from sqlalchemy import Result, or_, select
 from sqlalchemy.orm import Query, Session, contains_eager, load_only
 
+from fuin.axml.constants import UNKNOWN_PACKAGE
 from fuin.server.database import App, AppWebhook, BuildAnnotation, BuildRelease, JobRecord
+
+# SQLite timestamps can be identical for several uploads in one second, so the
+# id breaks ties and keeps pages stable.
+_NEWEST_FIRST = (App.created_at.desc(), App.app_id.desc())
 
 
 class AppChangedError(Exception):
@@ -51,17 +56,17 @@ class AppRepository:
         if favorites:
             query = query.filter(BuildAnnotation.favorite.is_(True))
         if term := search.strip():
-            query = query.filter(
-                or_(
-                    App.package_name.icontains(term, autoescape=True),
-                    App.app_id.icontains(term, autoescape=True),
-                    App.apk_signature.icontains(term, autoescape=True),
-                    BuildAnnotation.tags.icontains(term, autoescape=True),
-                    BuildAnnotation.note.icontains(term, autoescape=True),
-                )
+            searched = (
+                App.package_name,
+                App.app_id,
+                App.apk_signature,
+                BuildAnnotation.tags,
+                BuildAnnotation.note,
             )
-        # SQLite timestamps can be identical for several uploads in one second.
-        page = query.order_by(App.created_at.desc(), App.app_id.desc())
+            query = query.filter(
+                or_(*(column.icontains(term, autoescape=True) for column in searched))
+            )
+        page = query.order_by(*_NEWEST_FIRST)
         if limit is None and offset == 0:
             rows = page.all()
             return rows, len(rows)
@@ -80,18 +85,18 @@ class AppRepository:
         return (
             self.session.query(App)
             .filter(App.package_name == package)
-            .order_by(App.created_at.desc(), App.app_id.desc())
+            .order_by(*_NEWEST_FIRST)
             .limit(limit)
             .all()[::-1]
         )
 
     def latest(self, package: str) -> App | None:
-        if not package or package == "unknown":
+        if package in ("", UNKNOWN_PACKAGE):
             return None
         return (
             self.session.query(App)
             .filter(App.package_name == package)
-            .order_by(App.created_at.desc(), App.app_id.desc())
+            .order_by(*_NEWEST_FIRST)
             .first()
         )
 

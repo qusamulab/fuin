@@ -17,6 +17,11 @@ def try_unlink(path: str) -> None:
         log.warning("could not delete %s: %s", path, exc)
 
 
+def existing_file(path: str | None) -> str | None:
+    """``path`` if it still points at a file. Rows can outlive what they reference."""
+    return path if path and Path(path).is_file() else None
+
+
 @contextmanager
 def temporary_apk(content: bytes, *, bundle: bool = False) -> Iterator[str]:
     """Keep an uploaded APK on disk only for the duration of its processing."""

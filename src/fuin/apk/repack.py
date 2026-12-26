@@ -4,12 +4,10 @@ This is the layer that owns ZIP I/O. The byte-level AXML work it delegates to
 :mod:`fuin.axml`.
 """
 
-import io
 import zipfile
 from dataclasses import dataclass, field
-from pathlib import Path
 
-from fuin.apk.zip_tools import copy_zip_entries
+from fuin.apk.zip_tools import copy_zip_entries, rewrite_zip
 from fuin.axml.constants import MANIFEST_NAME
 from fuin.axml.patcher import patch_axml
 from fuin.contract import (
@@ -69,11 +67,7 @@ def inject_encrypted_dex(
         # encrypted into assets and must not also ship in the clear.
         return name in assets.strip_names or bool(DEX_NAME_RE.match(name))
 
-    buf = io.BytesIO()
-    with (
-        zipfile.ZipFile(apk_path, "r") as zin,
-        zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout,
-    ):
+    with rewrite_zip(apk_path, output_path) as (zin, zout):
         copy_zip_entries(zin, zout, skip=_replaced)
 
         zout.writestr(PRIMARY_DEX, assets.stub_dex)
@@ -99,8 +93,6 @@ def inject_encrypted_dex(
             for name, data in blobs.items():
                 zout.writestr(f"{prefix}{name}", data)
 
-    Path(output_path).write_bytes(buf.getvalue())
-
 
 def patch_manifest(apk_path: str, output_path: str, original_app_class: str | None) -> str:
     """Rewrite AndroidManifest.xml inside the APK to point at the stub.
@@ -113,12 +105,6 @@ def patch_manifest(apk_path: str, output_path: str, original_app_class: str | No
 
     patched, found_class = patch_axml(manifest_data, original_app_class)
 
-    buf = io.BytesIO()
-    with (
-        zipfile.ZipFile(apk_path, "r") as zin,
-        zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout,
-    ):
+    with rewrite_zip(apk_path, output_path) as (zin, zout):
         copy_zip_entries(zin, zout, replace={MANIFEST_NAME: patched})
-
-    Path(output_path).write_bytes(buf.getvalue())
     return found_class
